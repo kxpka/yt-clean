@@ -312,7 +312,30 @@ static NSString *ytt_sha256(NSString *string) {
     return hex;
 }
 
+// окно показываем на самом верхнем видимом экране: раздел настроек открыт поверх корневых,
+// и если показывать на корневом (он скрыт), ios молча ничего не покажет
+static UIViewController *ytt_top(UIViewController *fallback) {
+    UIViewController *top = fallback.viewIfLoaded.window ? fallback : nil;
+    if (!top) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) if (window.isKeyWindow) top = window.rootViewController;
+        }
+    }
+    if (!top) top = [%c(YTUIUtils) topViewControllerForPresenting];
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
+    return top ?: fallback;
+}
+
+// экран настроек, в котором нажали на пункт (а не корневой, который сейчас скрыт)
+static YTSettingsViewController *ytt_settings_of(UIView *view, YTSettingsViewController *fallback) {
+    for (UIResponder *r = view; r; r = r.nextResponder)
+        if ([r isKindOfClass:%c(YTSettingsViewController)]) return (YTSettingsViewController *)r;
+    return fallback;
+}
+
 static void ytt_ask(UIViewController *presenter, NSString *title, NSString *message, BOOL pin, void (^done)(NSString *text)) {
+    presenter = ytt_top(presenter);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.secureTextEntry = pin;
@@ -351,6 +374,13 @@ static void ytt_gate_did_appear(UIViewController *vc) {
     });
 }
 
+// настройки закрыты целиком — снова под пин (без этого пин спрашивался только после сворачивания приложения)
+static void ytt_gate_did_disappear(UIViewController *vc) {
+    UINavigationController *nav = vc.navigationController;
+    if (vc.isBeingDismissed || nav.isBeingDismissed || (!nav && !vc.presentingViewController) || (nav && !nav.viewIfLoaded.window && !nav.presentingViewController))
+        ytt_unlocked = NO;
+}
+
 // окна мода проверяются, только когда открыты первыми (а не вложены в уже открытые настройки)
 static BOOL ytt_is_mod_root(UIViewController *vc) {
     UINavigationController *nav = vc.navigationController;
@@ -361,6 +391,7 @@ static BOOL ytt_is_mod_root(UIViewController *vc) {
 %hook YTSettingsViewController
 - (void)viewWillAppear:(BOOL)animated { %orig; ytt_gate_will_appear(self); }
 - (void)viewDidAppear:(BOOL)animated { %orig; ytt_gate_did_appear(self); }
+- (void)viewDidDisappear:(BOOL)animated { %orig; ytt_gate_did_disappear(self); }
 %end
 
 // классы мода подменяются вручную: у каждого свой оригинальный метод
@@ -381,6 +412,7 @@ static void ytt_lock_mod_pages(void) {
         if (!cls) { NSLog(@"[ytclean] нет класса %@, пин-код на него не повешен", name); continue; }
         ytt_lock_method(cls, @selector(viewWillAppear:), ytt_gate_will_appear);
         ytt_lock_method(cls, @selector(viewDidAppear:), ytt_gate_did_appear);
+        ytt_lock_method(cls, @selector(viewDidDisappear:), ytt_gate_did_disappear);
     }
 }
 
@@ -406,7 +438,7 @@ static void ytt_show_blocklist(YTSettingsViewController *settings) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"закрыть" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = settings.view; // ipad
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(settings.view.bounds), CGRectGetMidY(settings.view.bounds), 0, 0);
-    [settings presentViewController:sheet animated:YES completion:nil];
+    [ytt_top(settings) presentViewController:sheet animated:YES completion:nil];
 }
 
 static const NSInteger ytt_section = 'ytcl';
@@ -451,19 +483,21 @@ static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
         titleDescription:@"добавляются через ⋮ у видео → «заблокировать канал»"
         accessibilityIdentifier:nil
         detailTextBlock:^NSString *{ return [NSString stringWithFormat:@"%lu", (unsigned long)ytt_blocked().count]; }
-        selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) { ytt_show_blocklist(settings); return YES; }]];
+        selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) { ytt_show_blocklist(ytt_settings_of(cell, settings)); return YES; }]];
     [items addObject:[item_class itemWithTitle:@"пин-код на настройки"
         titleDescription:@"спрашивается при входе в настройки youtube и mod (вкл. порядок вкладок, sponsorblock)"
         accessibilityIdentifier:nil
         detailTextBlock:^NSString *{ return [ytt_defaults stringForKey:ytt_pin_key].length ? @"вкл" : @"выкл"; }
         selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) {
-            ytt_ask(settings, @"новый пин-код", @"минимум 4 цифры, пустое поле — выключить", YES, ^(NSString *pin) {
+            YTSettingsViewController *page = ytt_settings_of(cell, settings);
+            ytt_ask(page, @"новый пин-код", @"минимум 4 цифры, пустое поле — выключить", YES, ^(NSString *pin) {
                 if (!pin) return;
                 if (pin.length && pin.length < 4) { ytt_toast(@"нужно минимум 4 цифры"); return; }
                 if (pin.length) [ytt_defaults setObject:ytt_sha256(pin) forKey:ytt_pin_key];
                 else [ytt_defaults removeObjectForKey:ytt_pin_key];
                 ytt_unlocked = YES;
-                [settings reloadData];
+                ytt_toast(pin.length ? @"пин-код сохранён" : @"пин-код выключен");
+                [page reloadData];
             });
             return YES;
         }]];
