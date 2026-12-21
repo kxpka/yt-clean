@@ -1,0 +1,6 @@
+[submodule "YouMod"]
+	path = YouMod
+	url = https://github.com/Tonwalter888/YouMod
+[submodule "Tweak/YouTubeHeader"]
+	path = Tweak/YouTubeHeader
+	url = https://github.com/PoomSmart/YouTubeHeader

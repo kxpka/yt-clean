@@ -1,0 +1,9 @@
+Package: local.ytclean
+Name: YTClean
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: блок-лист каналов, пин-код, шортсы как обычные видео — поверх youmod
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate
