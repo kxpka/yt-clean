@@ -144,19 +144,28 @@ static NSSet<NSString *> *ytt_handles_in(NSData *data) {
 
 #pragma mark - фильтр ленты, поиска, каналов, похожих видео
 
-static BOOL ytt_is_shorts(YTIElementRenderer *renderer, NSString *text) {
+// item — элемент списка целиком (в нём может быть не только elementRenderer), text — данные карточки
+static BOOL ytt_is_shorts(id item, NSString *text) {
     if ([text containsString:@"/shorts/"]) return YES;
-    NSString *description = [renderer description];
-    for (NSString *mark in @[@"shorts_shelf", @"shorts-shelf", @"shorts_grid", @"shorts-grid", @"shorts_video_cell", @"shorts_lockup", @"reel_shelf", @"youtube_shorts_24"])
+    NSString *description = [item description];
+    for (NSString *mark in @[@"shorts_shelf", @"shorts-shelf", @"shorts_grid", @"shorts-grid", @"shorts_video_cell", @"shorts_lockup", @"reel_shelf", @"reel_item", @"reel_watch_endpoint", @"youtube_shorts_24", @"history-shorts-shelf-item"])
         if ([description containsString:mark]) return YES;
+    // шортс в истории просмотров — обычная строка видео, но с пометкой reel
+    if ([description containsString:@"compact_video.eml"] && [description containsString:@"reel"]) return YES;
     return NO;
 }
 
-static BOOL ytt_should_hide(YTIElementRenderer *renderer, NSSet *blocked, NSMutableSet *unknown) {
-    if (![renderer isKindOfClass:%c(YTIElementRenderer)]) return NO;
+static BOOL ytt_should_hide(id item, NSSet *blocked, NSMutableSet *unknown) {
+    BOOL no_shorts = [ytt_defaults boolForKey:ytt_no_shorts_key];
+    YTIElementRenderer *renderer = [item respondsToSelector:@selector(elementRenderer)] ? [item elementRenderer] : nil;
+    if (![renderer isKindOfClass:%c(YTIElementRenderer)]) {
+        // не карточка (например, полка reel) — проверяем только на шортсы
+        if (!no_shorts || ![item isKindOfClass:%c(GPBMessage)]) return NO;
+        return ytt_is_shorts(item, ytt_text([(GPBMessage *)item data]));
+    }
     NSData *data = [renderer data];
     NSString *text = ytt_text(data);
-    if ([ytt_defaults boolForKey:ytt_no_shorts_key] && ytt_is_shorts(renderer, text)) return YES;
+    if (no_shorts && ytt_is_shorts(renderer, text)) return YES;
     if (!blocked.count) return NO;
     NSString *video_id = ytt_video_id(text);
     if (!video_id) return NO;
@@ -178,7 +187,7 @@ static NSArray *ytt_filter(YTInnerTubeCollectionViewController *controller, NSAr
         else if ([section isKindOfClass:%c(YTIShelfRenderer)]) items = ((YTIShelfRenderer *)section).content.horizontalListRenderer.itemsArray;
         if (!items.count) return NO;
         [items removeObjectsAtIndexes:[items indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger i, BOOL *s) {
-            return [item respondsToSelector:@selector(elementRenderer)] && ytt_should_hide([(YTIItemSectionSupportedRenderers *)item elementRenderer], blocked, unknown);
+            return ytt_should_hide(item, blocked, unknown);
         }]];
         return items.count == 0;
     }]];
@@ -401,6 +410,22 @@ static void ytt_show_blocklist(YTSettingsViewController *settings) {
 }
 
 static const NSInteger ytt_section = 'ytcl';
+
+// при «убрать шортсы везде» включаем и все шортс-фильтры youmod: полка, история, подписки
+static void ytt_sync_youmod_shorts(void) {
+    if (![ytt_defaults boolForKey:ytt_no_shorts_key]) return;
+    [ytt_defaults setBool:YES forKey:@"YouModHideShortsShelf"];
+    [ytt_defaults setBool:YES forKey:@"YouModHideShortsHistory"];
+    [ytt_defaults setBool:NO forKey:@"YouModKeepShortsSubscript"];
+}
+
+// yougroupsettings показывает в группе «tweaks» только известные ему разделы — добавляем свой первым
+static void ytt_register_group(void) {
+    Class group = objc_getClass("YTSettingsGroupData");
+    if (!class_getClassMethod(group, @selector(tweaks))) return;
+    NSMutableArray *tweaks = [group performSelector:@selector(tweaks)];
+    if ([tweaks isKindOfClass:NSMutableArray.class] && ![tweaks containsObject:@(ytt_section)]) [tweaks insertObject:@(ytt_section) atIndex:0];
+}
 static NSString *const ytt_section_title = @"ytclean";
 static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
 
@@ -411,10 +436,10 @@ static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
     Class item_class = %c(YTSettingsSectionItem);
     NSMutableArray *items = [NSMutableArray array];
     [items addObject:[item_class switchItemWithTitle:@"убрать шортсы везде"
-        titleDescription:@"лента, поиск, каналы, похожие видео и вкладка shorts внизу"
+        titleDescription:@"лента, подписки, поиск, каналы, похожие, история и вкладка shorts внизу"
         accessibilityIdentifier:nil
         switchOn:[ytt_defaults boolForKey:ytt_no_shorts_key]
-        switchBlock:^BOOL(YTSettingsCell *cell, BOOL enabled) { [ytt_defaults setBool:enabled forKey:ytt_no_shorts_key]; return YES; }
+        switchBlock:^BOOL(YTSettingsCell *cell, BOOL enabled) { [ytt_defaults setBool:enabled forKey:ytt_no_shorts_key]; ytt_sync_youmod_shorts(); return YES; }
         settingItemId:0]];
     [items addObject:[item_class switchItemWithTitle:@"шортсы как обычные видео"
         titleDescription:@"шортс открывается в обычном плеере, без бесконечной ленты"
@@ -546,6 +571,7 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
         [ytt_defaults setBool:YES forKey:@"ytt_youmodDefaultsSet"];
     }
     [ytt_defaults setBool:NO forKey:@"YouModNotifyUpdates"]; // не предлагать обновиться на оригинальный youmod
+    ytt_sync_youmod_shorts();
     ytt_handles = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_cache_path()] ?: [NSMutableDictionary dictionary];
     if (ytt_handles.count > 20000) [ytt_handles removeAllObjects];
     ytt_pending = [NSMutableSet set];
@@ -555,5 +581,5 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
     }];
     %init;
     // мод может загрузиться после нас — классы его окон ищем, когда все библиотеки уже загружены
-    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); ytt_register_group(); });
 }
