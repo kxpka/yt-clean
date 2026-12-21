@@ -25,6 +25,9 @@
 #import <YouTubeHeader/YTSettingsCell.h>
 #import <YouTubeHeader/YTCommandResponderEvent.h>
 #import <YouTubeHeader/YTIIcon.h>
+#import <YouTubeHeader/YTIPivotBarRenderer.h>
+#import <YouTubeHeader/YTIPivotBarSupportedRenderers.h>
+#import <YouTubeHeader/YTIPivotBarIconOnlyItemRenderer.h>
 
 @interface YTInnerTubeCollectionViewController (ytt)
 - (void)displaySectionsWithReloadingSectionControllerByRenderer:(id)renderer;
@@ -38,6 +41,12 @@
 @end
 
 @interface YTMenuController : NSObject
+@end
+
+@interface YTPivotBarView : UIView
+@end
+
+@interface YTFloatingPivotBarView : UIView
 @end
 
 @interface YTSettingsSectionItemManager (ytt)
@@ -309,17 +318,17 @@ static void ytt_ask(UIViewController *presenter, NSString *title, NSString *mess
 
 static BOOL ytt_locked(void) { return !ytt_unlocked && [ytt_defaults stringForKey:ytt_pin_key].length; }
 
-// закрываем все настройки youtube: иначе youmod и блок-лист можно выключить в обход пин-кода
-%hook YTSettingsViewController
-- (void)viewWillAppear:(BOOL)animated {
-    %orig;
-    if (ytt_locked()) self.view.hidden = YES;
+// закрываем все настройки youtube и окна мода (его настройки, sponsorblock, порядок вкладок),
+// иначе мод и блок-лист можно выключить в обход пин-кода
+static void ytt_gate_will_appear(UIViewController *vc) {
+    if (ytt_locked()) vc.view.hidden = YES;
 }
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    if (!ytt_locked()) return;
-    __weak YTSettingsViewController *weak = self;
-    ytt_ask(self, @"настройки заблокированы", @"введите пин-код", YES, ^(NSString *pin) {
+
+static void ytt_gate_did_appear(UIViewController *vc) {
+    if (!ytt_locked()) { vc.view.hidden = NO; return; }
+    if (vc.presentedViewController) return; // пин уже спрашивается
+    __weak UIViewController *weak = vc;
+    ytt_ask(vc, @"настройки заблокированы", @"введите пин-код", YES, ^(NSString *pin) {
         if (pin && [ytt_sha256(pin) isEqualToString:[ytt_defaults stringForKey:ytt_pin_key]]) {
             ytt_unlocked = YES;
             weak.view.hidden = NO;
@@ -332,7 +341,39 @@ static BOOL ytt_locked(void) { return !ytt_unlocked && [ytt_defaults stringForKe
         else [weak dismissViewControllerAnimated:YES completion:nil];
     });
 }
+
+// окна мода проверяются, только когда открыты первыми (а не вложены в уже открытые настройки)
+static BOOL ytt_is_mod_root(UIViewController *vc) {
+    UINavigationController *nav = vc.navigationController;
+    if (nav) return nav.viewControllers.firstObject == vc;
+    return vc.presentingViewController != nil;
+}
+
+%hook YTSettingsViewController
+- (void)viewWillAppear:(BOOL)animated { %orig; ytt_gate_will_appear(self); }
+- (void)viewDidAppear:(BOOL)animated { %orig; ytt_gate_did_appear(self); }
 %end
+
+// классы мода подменяются вручную: у каждого свой оригинальный метод
+static void ytt_lock_method(Class cls, SEL sel, void (*gate)(UIViewController *)) {
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) return;
+    void (*orig)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))method_getImplementation(method);
+    IMP imp = imp_implementationWithBlock(^(UIViewController *vc, BOOL animated) {
+        orig(vc, sel, animated);
+        if (ytt_is_mod_root(vc)) gate(vc);
+    });
+    if (!class_addMethod(cls, sel, imp, method_getTypeEncoding(method))) method_setImplementation(method, imp);
+}
+
+static void ytt_lock_mod_pages(void) {
+    for (NSString *name in @[@"YMSubSettingsViewController", @"YMSplitSettingsViewController", @"YMTabOrderViewController", @"YMOverlayButtonOrderViewController", @"SBSettingsViewController"]) {
+        Class cls = NSClassFromString(name);
+        if (!cls) { NSLog(@"[ytclean] нет класса %@, пин-код на него не повешен", name); continue; }
+        ytt_lock_method(cls, @selector(viewWillAppear:), ytt_gate_will_appear);
+        ytt_lock_method(cls, @selector(viewDidAppear:), ytt_gate_did_appear);
+    }
+}
 
 #pragma mark - свой раздел в настройках youtube
 
@@ -370,7 +411,7 @@ static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
     Class item_class = %c(YTSettingsSectionItem);
     NSMutableArray *items = [NSMutableArray array];
     [items addObject:[item_class switchItemWithTitle:@"убрать шортсы везде"
-        titleDescription:@"лента, поиск, каналы, похожие видео. вкладку shorts можно убрать в youmod → панель вкладок"
+        titleDescription:@"лента, поиск, каналы, похожие видео и вкладка shorts внизу"
         accessibilityIdentifier:nil
         switchOn:[ytt_defaults boolForKey:ytt_no_shorts_key]
         switchBlock:^BOOL(YTSettingsCell *cell, BOOL enabled) { [ytt_defaults setBool:enabled forKey:ytt_no_shorts_key]; return YES; }
@@ -387,7 +428,7 @@ static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
         detailTextBlock:^NSString *{ return [NSString stringWithFormat:@"%lu", (unsigned long)ytt_blocked().count]; }
         selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) { ytt_show_blocklist(settings); return YES; }]];
     [items addObject:[item_class itemWithTitle:@"пин-код на настройки"
-        titleDescription:@"спрашивается при входе в настройки youtube"
+        titleDescription:@"спрашивается при входе в настройки youtube и mod (вкл. порядок вкладок, sponsorblock)"
         accessibilityIdentifier:nil
         detailTextBlock:^NSString *{ return [ytt_defaults stringForKey:ytt_pin_key].length ? @"вкл" : @"выкл"; }
         selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) {
@@ -467,6 +508,36 @@ static YTICommand *ytt_regular(YTICommand *command) {
 }
 %end
 
+// вкладка «шортс» в нижней панели убирается вместе с остальными шортсами
+static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
+    if (![ytt_defaults boolForKey:ytt_no_shorts_key] || ![renderer respondsToSelector:@selector(itemsArray)]) return;
+    @try {
+        NSMutableArray *items = [renderer itemsArray];
+        NSIndexSet *shorts = [items indexesOfObjectsPassingTest:^BOOL(YTIPivotBarSupportedRenderers *item, NSUInteger idx, BOOL *stop) {
+            NSString *pid = item.pivotBarItemRenderer.pivotIdentifier;
+            if (!pid.length) pid = item.pivotBarIconOnlyItemRenderer.pivotIdentifier;
+            return [pid isEqualToString:@"FEshorts"];
+        }];
+        if (shorts.count && shorts.count < items.count) [items removeObjectsAtIndexes:shorts];
+    } @catch (NSException *e) {
+        NSLog(@"[ytclean] вкладка шортс не убрана: %@", e);
+    }
+}
+
+%hook YTPivotBarView
+- (void)setRenderer:(YTIPivotBarRenderer *)renderer {
+    ytt_remove_shorts_tab(renderer);
+    %orig(renderer);
+}
+%end
+
+%hook YTFloatingPivotBarView
+- (void)setRenderer:(YTIPivotBarRenderer *)renderer {
+    ytt_remove_shorts_tab(renderer);
+    %orig(renderer);
+}
+%end
+
 %ctor {
     [ytt_defaults registerDefaults:@{ ytt_no_shorts_key: @YES, ytt_shorts_regular_key: @YES }];
     // один раз включаем нужное в youmod: без рекламы, фоновое воспроизведение, без полки шортс
@@ -474,6 +545,7 @@ static YTICommand *ytt_regular(YTICommand *command) {
         for (NSString *key in @[@"YouModRemoveAds", @"YouModEnablesBackgroundPlayback", @"YouModHideShortsShelf"]) [ytt_defaults setBool:YES forKey:key];
         [ytt_defaults setBool:YES forKey:@"ytt_youmodDefaultsSet"];
     }
+    [ytt_defaults setBool:NO forKey:@"YouModNotifyUpdates"]; // не предлагать обновиться на оригинальный youmod
     ytt_handles = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_cache_path()] ?: [NSMutableDictionary dictionary];
     if (ytt_handles.count > 20000) [ytt_handles removeAllObjects];
     ytt_pending = [NSMutableSet set];
@@ -482,4 +554,6 @@ static YTICommand *ytt_regular(YTICommand *command) {
         @synchronized (ytt_handles) { [ytt_handles writeToFile:ytt_cache_path() atomically:YES]; }
     }];
     %init;
+    // мод может загрузиться после нас — классы его окон ищем, когда все библиотеки уже загружены
+    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); });
 }

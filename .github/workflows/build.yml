@@ -61,6 +61,9 @@ jobs:
       - name: fix theos od broken pipe
         run: sed -i 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh"
 
+      - name: patch youmod (название mod, без разработчиков, ии-фильтра и проверки обновлений)
+        run: git -C YouMod apply ../patches/youmod.patch
+
       - name: build youmod and ytclean
         run: |
           mkdir -p debs
