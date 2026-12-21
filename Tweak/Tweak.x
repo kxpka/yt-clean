@@ -142,11 +142,185 @@ static NSSet<NSString *> *ytt_handles_in(NSData *data) {
     return handles;
 }
 
+#pragma mark - метки шортса в данных карточки
+
+// байты, с которых начинается reelWatchEndpoint (команда открытия шортса) внутри данных; узнаём у самого youtube
+static NSData *ytt_reel_tag;
+
+static void ytt_init_reel_tag(void) {
+    @try {
+        Class command_class = %c(YTICommand), endpoint_class = NSClassFromString(@"YTIReelWatchEndpoint");
+        if (!command_class || !endpoint_class || ![command_class instancesRespondToSelector:@selector(setReelWatchEndpoint:)]) return;
+        GPBMessage *endpoint = [endpoint_class new];
+        [endpoint setValue:@"ytcleanAAAA" forKey:@"videoId"];
+        YTICommand *command = [command_class new];
+        command.reelWatchEndpoint = (YTIReelWatchEndpoint *)endpoint;
+        NSData *data = [command data];
+        NSRange found = [data rangeOfData:[@"\x0a\x0bytcleanAAAA" dataUsingEncoding:NSISOLatin1StringEncoding] options:0 range:NSMakeRange(0, data.length)];
+        if (found.location == NSNotFound || found.location < 2 || found.location > 6) return;
+        ytt_reel_tag = [data subdataWithRange:NSMakeRange(0, found.location - 1)]; // тег поля без байта длины
+    } @catch (NSException *e) {
+        NSLog(@"[ytclean] метка reelWatchEndpoint не найдена: %@", e);
+    }
+}
+
+// в данных есть команда «открыть шортс»: тег reelWatchEndpoint, длина, затем поле videoId (0x0a 0x0b)
+static BOOL ytt_has_reel_command(NSData *data) {
+    if (!ytt_reel_tag.length) return NO;
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger length = data.length, from = 0;
+    while (from < length) {
+        NSRange found = [data rangeOfData:ytt_reel_tag options:0 range:NSMakeRange(from, length - from)];
+        if (found.location == NSNotFound) return NO;
+        NSUInteger i = NSMaxRange(found);
+        while (i < length && i < NSMaxRange(found) + 3 && (bytes[i] & 0x80)) i++; // длина — varint
+        if (i + 2 < length && bytes[i + 1] == 0x0a && bytes[i + 2] == 0x0b) return YES;
+        from = found.location + 1;
+    }
+    return NO;
+}
+
+// признаки шортса в данных одной карточки: ссылка /shorts/, вертикальное превью (oar*), команда шортса
+static BOOL ytt_data_is_short(NSData *data, NSString *text) {
+    return [text containsString:@"/shorts/"] || [text containsString:@"/oar"] || ytt_has_reel_command(data);
+}
+
+#pragma mark - вырезание карточек шортсов из карусели (вкладка «вы» → история и т.п.)
+
+// карусель часто приходит одним элементом, внутри которого все карточки. разбираем protobuf,
+// ищем повторяющееся поле, где каждая запись — карточка своего видео, и выкидываем записи-шортсы.
+// если что-то не разбирается — данные не трогаем.
+
+static BOOL ytt_read_varint(const uint8_t *bytes, NSUInteger length, NSUInteger *pos, uint64_t *out) {
+    uint64_t value = 0;
+    for (int shift = 0; *pos < length && shift < 64; shift += 7) {
+        uint8_t c = bytes[(*pos)++];
+        value |= (uint64_t)(c & 0x7f) << shift;
+        if (!(c & 0x80)) { *out = value; return YES; }
+    }
+    return NO;
+}
+
+static void ytt_write_varint(NSMutableData *data, uint64_t value) {
+    do {
+        uint8_t c = value & 0x7f;
+        value >>= 7;
+        if (value) c |= 0x80;
+        [data appendBytes:&c length:1];
+    } while (value);
+}
+
+typedef struct { NSUInteger start, key_end, payload, payload_length, end; uint64_t number; int wire; } ytt_field;
+
+static NSData *ytt_fields(NSData *data) {
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger length = data.length, pos = 0;
+    NSMutableData *fields = [NSMutableData data];
+    while (pos < length) {
+        ytt_field f = { .start = pos };
+        uint64_t key;
+        if (!ytt_read_varint(bytes, length, &pos, &key) || (key >> 3) == 0) return nil;
+        f.number = key >> 3; f.wire = key & 7; f.key_end = pos;
+        uint64_t value;
+        switch (f.wire) {
+            case 0: if (!ytt_read_varint(bytes, length, &pos, &value)) return nil; break;
+            case 1: if (length - pos < 8) return nil; pos += 8; break;
+            case 5: if (length - pos < 4) return nil; pos += 4; break;
+            case 2:
+                if (!ytt_read_varint(bytes, length, &pos, &value) || value > length - pos) return nil;
+                f.payload = pos; f.payload_length = (NSUInteger)value; pos += value;
+                break;
+            default: return nil;
+        }
+        f.end = pos;
+        [fields appendBytes:&f length:sizeof f];
+    }
+    return fields;
+}
+
+// возвращает изменённые данные или nil, если менять нечего
+static NSData *ytt_strip_shorts(NSData *data, int depth) {
+    if (depth > 30 || data.length < 4) return nil;
+    NSData *parsed = ytt_fields(data);
+    if (!parsed) return nil;
+    const ytt_field *fields = (const ytt_field *)parsed.bytes;
+    NSUInteger count = parsed.length / sizeof(ytt_field);
+
+    // группы записей с одним номером поля
+    NSMutableDictionary<NSNumber *, NSMutableIndexSet *> *groups = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < count; i++) {
+        if (fields[i].wire != 2) continue;
+        NSMutableIndexSet *group = groups[@(fields[i].number)] ?: (groups[@(fields[i].number)] = [NSMutableIndexSet indexSet]);
+        [group addIndex:i];
+    }
+
+    NSMutableIndexSet *drop = [NSMutableIndexSet indexSet];
+    for (NSMutableIndexSet *group in groups.allValues) {
+        if (group.count < 2) continue;
+        NSMutableSet *ids = [NSMutableSet set];
+        NSMutableIndexSet *shorts = [NSMutableIndexSet indexSet];
+        __block BOOL cards = YES;
+        [group enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+            NSData *entry = [data subdataWithRange:NSMakeRange(fields[i].payload, fields[i].payload_length)];
+            NSString *text = ytt_text(entry);
+            NSString *video_id = ytt_video_id(text);
+            if (!video_id) { cards = NO; *stop = YES; return; } // запись — не карточка одного видео
+            [ids addObject:video_id];
+            if (ytt_data_is_short(entry, text)) [shorts addIndex:i];
+        }];
+        if (cards && ids.count >= 2) [drop addIndexes:shorts]; // это список разных видео — убираем шортсы
+    }
+
+    NSMutableDictionary<NSNumber *, NSData *> *replaced = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < count; i++) {
+        if (fields[i].wire != 2 || fields[i].payload_length < 4 || [drop containsIndex:i]) continue;
+        NSData *entry = [data subdataWithRange:NSMakeRange(fields[i].payload, fields[i].payload_length)];
+        if (!ytt_data_is_short(entry, ytt_text(entry))) continue; // внутри нет шортсов — не спускаемся
+        NSData *stripped = ytt_strip_shorts(entry, depth + 1);
+        if (stripped) replaced[@(i)] = stripped;
+    }
+    if (!drop.count && !replaced.count) return nil;
+
+    NSMutableData *result = [NSMutableData dataWithCapacity:data.length];
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    for (NSUInteger i = 0; i < count; i++) {
+        if ([drop containsIndex:i]) continue;
+        NSData *stripped = replaced[@(i)];
+        if (!stripped) { [result appendBytes:bytes + fields[i].start length:fields[i].end - fields[i].start]; continue; }
+        [result appendBytes:bytes + fields[i].start length:fields[i].key_end - fields[i].start];
+        ytt_write_varint(result, stripped.length);
+        [result appendData:stripped];
+    }
+    return result;
+}
+
+static const void *ytt_stripped_key = &ytt_stripped_key;
+
+%hook YTIElementRenderer
+- (NSData *)elementData {
+    NSData *data = %orig;
+    if (![data isKindOfClass:NSData.class] || data.length < 64 || ![ytt_defaults boolForKey:ytt_no_shorts_key]) return data;
+    NSArray *cached = objc_getAssociatedObject(self, ytt_stripped_key); // @[исходные данные, результат]
+    if (cached.firstObject == data) return cached.lastObject;
+    NSData *result = data;
+    @try {
+        NSString *text = ytt_text(data);
+        if (!ytt_video_id(text) && ytt_data_is_short(data, text)) result = ytt_strip_shorts(data, 0) ?: data;
+    } @catch (NSException *e) {
+        NSLog(@"[ytclean] карусель не обработана: %@", e);
+    }
+    objc_setAssociatedObject(self, ytt_stripped_key, @[data, result], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+%end
+
 #pragma mark - фильтр ленты, поиска, каналов, похожих видео
 
-// item — элемент списка целиком (в нём может быть не только elementRenderer), text — данные карточки
-static BOOL ytt_is_shorts(id item, NSString *text) {
-    if ([text containsString:@"/shorts/"]) return YES;
+// item — элемент списка целиком (в нём может быть не только elementRenderer), data/text — его данные
+static BOOL ytt_is_shorts(id item, NSData *data, NSString *text) {
+    // карусель из нескольких видео целиком не прячем — шортсы из неё вырезает хук elementData
+    BOOL several = !ytt_video_id(text) && [text containsString:@"i.ytimg.com/vi"];
+    if (!several && ytt_data_is_short(data, text)) return YES;
     NSString *description = [item description];
     for (NSString *mark in @[@"shorts_shelf", @"shorts-shelf", @"shorts_grid", @"shorts-grid", @"shorts_video_cell", @"shorts_lockup", @"reel_shelf", @"reel_item", @"reel_watch_endpoint", @"youtube_shorts_24", @"history-shorts-shelf-item"])
         if ([description containsString:mark]) return YES;
@@ -161,11 +335,12 @@ static BOOL ytt_should_hide(id item, NSSet *blocked, NSMutableSet *unknown) {
     if (![renderer isKindOfClass:%c(YTIElementRenderer)]) {
         // не карточка (например, полка reel) — проверяем только на шортсы
         if (!no_shorts || ![item isKindOfClass:%c(GPBMessage)]) return NO;
-        return ytt_is_shorts(item, ytt_text([(GPBMessage *)item data]));
+        NSData *item_data = [(GPBMessage *)item data];
+        return ytt_is_shorts(item, item_data, ytt_text(item_data));
     }
     NSData *data = [renderer data];
     NSString *text = ytt_text(data);
-    if (no_shorts && ytt_is_shorts(renderer, text)) return YES;
+    if (no_shorts && ytt_is_shorts(renderer, data, text)) return YES;
     if (!blocked.count) return NO;
     NSString *video_id = ytt_video_id(text);
     if (!video_id) return NO;
@@ -606,6 +781,7 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
     }
     [ytt_defaults setBool:NO forKey:@"YouModNotifyUpdates"]; // не предлагать обновиться на оригинальный youmod
     ytt_sync_youmod_shorts();
+    ytt_init_reel_tag();
     ytt_handles = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_cache_path()] ?: [NSMutableDictionary dictionary];
     if (ytt_handles.count > 20000) [ytt_handles removeAllObjects];
     ytt_pending = [NSMutableSet set];
