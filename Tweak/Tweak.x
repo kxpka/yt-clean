@@ -19,10 +19,6 @@
 #import <YouTubeHeader/YTUIUtils.h>
 #import <YouTubeHeader/YTPlayerViewController.h>
 #import <YouTubeHeader/YTSettingsViewController.h>
-#import <YouTubeHeader/YTSettingsSectionItem.h>
-#import <YouTubeHeader/YTSettingsSectionItemManager.h>
-#import <YouTubeHeader/YTSettingsGroupData.h>
-#import <YouTubeHeader/YTSettingsCell.h>
 #import <YouTubeHeader/YTCommandResponderEvent.h>
 #import <YouTubeHeader/YTIIcon.h>
 #import <YouTubeHeader/YTIPivotBarRenderer.h>
@@ -37,9 +33,6 @@
 - (void)pause;
 @end
 
-@interface YTAppSettingsPresentationData : NSObject
-@end
-
 @interface YTMenuController : NSObject
 @end
 
@@ -47,10 +40,6 @@
 @end
 
 @interface YTFloatingPivotBarView : UIView
-@end
-
-@interface YTSettingsSectionItemManager (ytt)
-- (void)updateYTCleanSectionWithEntry:(id)entry;
 @end
 
 @interface YTICommand (ytt)
@@ -502,13 +491,6 @@ static UIViewController *ytt_top(UIViewController *fallback) {
     return top ?: fallback;
 }
 
-// экран настроек, в котором нажали на пункт (а не корневой, который сейчас скрыт)
-static YTSettingsViewController *ytt_settings_of(UIView *view, YTSettingsViewController *fallback) {
-    for (UIResponder *r = view; r; r = r.nextResponder)
-        if ([r isKindOfClass:%c(YTSettingsViewController)]) return (YTSettingsViewController *)r;
-    return fallback;
-}
-
 static void ytt_ask(UIViewController *presenter, NSString *title, NSString *message, BOOL pin, void (^done)(NSString *text)) {
     presenter = ytt_top(presenter);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -591,15 +573,15 @@ static void ytt_lock_mod_pages(void) {
     }
 }
 
-#pragma mark - свой раздел в настройках youtube
+#pragma mark - раздел ytclean в mod
 
-static void ytt_show_blocklist(YTSettingsViewController *settings) {
+static void ytt_show_blocklist(UIViewController *settings) {
     NSArray *list = ytt_blocked();
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"заблокированные каналы" message:list.count ? @"нажмите на канал, чтобы разблокировать" : @"список пуст" preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSString *handle in list) {
         [sheet addAction:[UIAlertAction actionWithTitle:handle style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             ytt_set_blocked(handle, NO);
-            [settings reloadData];
+            ytt_toast([handle stringByAppendingString:@" разблокирован"]);
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"добавить вручную" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -607,7 +589,7 @@ static void ytt_show_blocklist(YTSettingsViewController *settings) {
             NSString *handle = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
             if (!handle.length) return;
             ytt_set_blocked([handle hasPrefix:@"@"] ? handle : [@"@" stringByAppendingString:handle], YES);
-            [settings reloadData];
+            ytt_toast(@"канал заблокирован");
         });
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"закрыть" style:UIAlertActionStyleCancel handler:nil]];
@@ -616,100 +598,28 @@ static void ytt_show_blocklist(YTSettingsViewController *settings) {
     [ytt_top(settings) presentViewController:sheet animated:YES completion:nil];
 }
 
-static const NSInteger ytt_section = 'ytcl';
-
 // при «убрать шортсы везде» включаем и все шортс-фильтры youmod: полка, история, подписки
 static void ytt_sync_youmod_shorts(void) {
     if (![ytt_defaults boolForKey:ytt_no_shorts_key]) return;
-    [ytt_defaults setBool:YES forKey:@"YouModHideShortsShelf"];
-    [ytt_defaults setBool:YES forKey:@"YouModHideShortsHistory"];
-    [ytt_defaults setBool:NO forKey:@"YouModKeepShortsSubscript"];
+    NSDictionary<NSString *, NSNumber *> *wanted = @{ @"YouModHideShortsShelf": @YES, @"YouModHideShortsHistory": @YES, @"YouModKeepShortsSubscript": @NO };
+    [wanted enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSNumber *value, BOOL *stop) {
+        if ([ytt_defaults boolForKey:key] != value.boolValue) [ytt_defaults setBool:value.boolValue forKey:key];
+    }];
 }
 
-// yougroupsettings показывает в группе «tweaks» только известные ему разделы — добавляем свой первым
-static void ytt_register_group(void) {
-    Class group = objc_getClass("YTSettingsGroupData");
-    if (!class_getClassMethod(group, @selector(tweaks))) return;
-    NSMutableArray *tweaks = [group performSelector:@selector(tweaks)];
-    if ([tweaks isKindOfClass:NSMutableArray.class] && ![tweaks containsObject:@(ytt_section)]) [tweaks insertObject:@(ytt_section) atIndex:0];
-}
-static NSString *const ytt_section_title = @"ytclean";
 static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
 
-%hook YTSettingsSectionItemManager
-%new(v@:@)
-- (void)updateYTCleanSectionWithEntry:(id)entry {
-    YTSettingsViewController *settings = [self valueForKey:@"_settingsViewControllerDelegate"];
-    Class item_class = %c(YTSettingsSectionItem);
-    NSMutableArray *items = [NSMutableArray array];
-    [items addObject:[item_class switchItemWithTitle:@"убрать шортсы везде"
-        titleDescription:@"лента, подписки, поиск, каналы, похожие, история и вкладка shorts внизу"
-        accessibilityIdentifier:nil
-        switchOn:[ytt_defaults boolForKey:ytt_no_shorts_key]
-        switchBlock:^BOOL(YTSettingsCell *cell, BOOL enabled) { [ytt_defaults setBool:enabled forKey:ytt_no_shorts_key]; ytt_sync_youmod_shorts(); return YES; }
-        settingItemId:0]];
-    [items addObject:[item_class switchItemWithTitle:@"шортсы как обычные видео"
-        titleDescription:@"шортс открывается в обычном плеере, без бесконечной ленты"
-        accessibilityIdentifier:nil
-        switchOn:[ytt_defaults boolForKey:ytt_shorts_regular_key]
-        switchBlock:^BOOL(YTSettingsCell *cell, BOOL enabled) { [ytt_defaults setBool:enabled forKey:ytt_shorts_regular_key]; return YES; }
-        settingItemId:0]];
-    [items addObject:[item_class itemWithTitle:@"заблокированные каналы"
-        titleDescription:@"добавляются через ⋮ у видео → «заблокировать канал»"
-        accessibilityIdentifier:nil
-        detailTextBlock:^NSString *{ return [NSString stringWithFormat:@"%lu", (unsigned long)ytt_blocked().count]; }
-        selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) { ytt_show_blocklist(ytt_settings_of(cell, settings)); return YES; }]];
-    [items addObject:[item_class itemWithTitle:@"пин-код на настройки"
-        titleDescription:@"спрашивается при входе в настройки youtube и mod (вкл. порядок вкладок, sponsorblock)"
-        accessibilityIdentifier:nil
-        detailTextBlock:^NSString *{ return [ytt_defaults stringForKey:ytt_pin_key].length ? @"вкл" : @"выкл"; }
-        selectBlock:^BOOL(YTSettingsCell *cell, NSUInteger arg) {
-            YTSettingsViewController *page = ytt_settings_of(cell, settings);
-            ytt_ask(page, @"новый пин-код", @"минимум 4 цифры, пустое поле — выключить", YES, ^(NSString *pin) {
-                if (!pin) return;
-                if (pin.length && pin.length < 4) { ytt_toast(@"нужно минимум 4 цифры"); return; }
-                if (pin.length) [ytt_defaults setObject:ytt_sha256(pin) forKey:ytt_pin_key];
-                else [ytt_defaults removeObjectForKey:ytt_pin_key];
-                ytt_unlocked = YES;
-                ytt_toast(pin.length ? @"пин-код сохранён" : @"пин-код выключен");
-                [page reloadData];
-            });
-            return YES;
-        }]];
-    if ([settings respondsToSelector:@selector(setSectionItems:forCategory:title:icon:titleDescription:headerHidden:)]) {
-        YTIIcon *icon = [%c(YTIIcon) new];
-        icon.iconType = YT_SETTINGS_HD;
-        [settings setSectionItems:items forCategory:ytt_section title:ytt_section_title icon:icon titleDescription:nil headerHidden:NO];
-    } else {
-        [settings setSectionItems:items forCategory:ytt_section title:ytt_section_title titleDescription:nil headerHidden:NO];
-    }
+// окна для раздела ytclean в mod (кнопки раздела добавлены патчем youmod и шлют уведомления)
+static void ytt_set_pin(UIViewController *page) {
+    ytt_ask(page, @"новый пин-код", [NSString stringWithFormat:@"сейчас %@. минимум 4 цифры, пустое поле — выключить", [ytt_defaults stringForKey:ytt_pin_key].length ? @"вкл" : @"выкл"], YES, ^(NSString *pin) {
+        if (!pin) return;
+        if (pin.length && pin.length < 4) { ytt_toast(@"нужно минимум 4 цифры"); return; }
+        if (pin.length) [ytt_defaults setObject:ytt_sha256(pin) forKey:ytt_pin_key];
+        else [ytt_defaults removeObjectForKey:ytt_pin_key];
+        ytt_unlocked = YES;
+        ytt_toast(pin.length ? @"пин-код сохранён" : @"пин-код выключен");
+    });
 }
-- (void)updateSectionForCategory:(NSUInteger)category withEntry:(id)entry {
-    if (category == ytt_section) { [self updateYTCleanSectionWithEntry:entry]; return; }
-    %orig;
-}
-%end
-
-// раздел в списке настроек; если стоит yougroupsettings — он сам соберёт разделы твиков в группу
-%hook YTSettingsGroupData
-- (NSArray<NSNumber *> *)orderedCategories {
-    if (self.type != 1 || class_getClassMethod(objc_getClass("YTSettingsGroupData"), @selector(tweaks))) return %orig;
-    NSMutableArray *categories = [%orig mutableCopy];
-    [categories insertObject:@(ytt_section) atIndex:0];
-    return categories;
-}
-%end
-
-%hook YTAppSettingsPresentationData
-+ (NSArray<NSNumber *> *)settingsCategoryOrder {
-    NSArray<NSNumber *> *order = %orig;
-    NSUInteger index = [order indexOfObject:@(1)];
-    if (index == NSNotFound || [order containsObject:@(ytt_section)]) return order;
-    NSMutableArray *result = [order mutableCopy];
-    [result insertObject:@(ytt_section) atIndex:index + 1];
-    return result;
-}
-%end
 
 #pragma mark - шортсы как обычные видео
 
@@ -789,7 +699,16 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
         ytt_unlocked = NO;
         @synchronized (ytt_handles) { [ytt_handles writeToFile:ytt_cache_path() atomically:YES]; }
     }];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:@"ytclean.blocklist" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:UIViewController.class]) ytt_show_blocklist(note.object);
+    }];
+    [center addObserverForName:@"ytclean.pin" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:UIViewController.class]) ytt_set_pin(note.object);
+    }];
+    // «убрать шортсы везде» включили в mod — подтягиваем шортс-фильтры youmod
+    [center addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { ytt_sync_youmod_shorts(); }];
     %init;
     // мод может загрузиться после нас — классы его окон ищем, когда все библиотеки уже загружены
-    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); ytt_register_group(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); });
 }

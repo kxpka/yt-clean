@@ -5,7 +5,7 @@ youtube для ios без youtube plus/ytliteplus: [youmod](https://github.com/T
 ## что делает
 
 - youmod: реклама, фоновое воспроизведение, полка шортс в ленте, вкладки, загрузки, sponsorblock и т.д. при первом запуске модуль включает «без рекламы», «фон» и «скрыть полку шортс»
-- `Tweak.x` (настройки youtube → группа tweaks → **ytclean**):
+- `Tweak.x` (настройки youtube → mod → **ytclean**):
   - шортсы убираются везде: лента, подписки, поиск, каналы, похожие, история просмотров, вкладка shorts в нижней панели
   - шортсы открываются как обычные видео
   - блок-лист каналов: ⋮ у видео → «заблокировать канал»; видео канала скрываются и не воспроизводятся по ссылке
@@ -13,7 +13,7 @@ youtube для ios без youtube plus/ytliteplus: [youmod](https://github.com/T
 
 ## патч youmod
 
-`patches/youmod.patch` накладывается при сборке: в интерфейсе youmod называется «mod», убраны блок разработчиков, ссылки на github, версия внизу, ии-фильтр каналов и проверка обновлений. авторы youmod — tonwalter888, g rohit, zomkadev (github.com/Tonwalter888/YouMod).
+`patches/youmod.patch` накладывается при сборке: в интерфейсе youmod называется «mod», убраны блок разработчиков, ссылки на github, версия внизу, ии-фильтр каналов и проверка обновлений, добавлен раздел ytclean. авторы youmod — tonwalter888, g rohit, zomkadev (github.com/Tonwalter888/YouMod).
 
 ## сборка
 
