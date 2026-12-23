@@ -1,5 +1,5 @@
 diff --git a/Files/Settings.x b/Files/Settings.x
-index 8704aab..8fa4e2c 100644
+index 8704aab..de4809a 100644
 --- a/Files/Settings.x
 +++ b/Files/Settings.x
 @@ -1,6 +1,6 @@
@@ -31,15 +31,13 @@ index 8704aab..8fa4e2c 100644
          YMHeader(YMLOC(@"CACHE")),
          YMAction(YMLOC(@"CLEARCACHE"), GetCacheSize(), ^(UIViewController *vc) {
              __weak UIViewController *weakVC = vc;
-@@ -494,9 +487,19 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
-     NSArray<YMSettingsItem *> *prefItems = YMPreferencesItems();
-     YMRegisterSettingsGroup(YMLOC(@"PERFER_HEADER"), prefItems);
+@@ -490,14 +483,23 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+     ];
+     YMRegisterSettingsGroup(YMLOC(@"MISCELLANEOUS"), miscItems);
  
--    // AI channel filter, its own section on the home page.
--    NSArray<YMSettingsItem *> *aiSListItems = YouModAiSListSettingsItems();
--    YMRegisterSettingsGroup(YMLOC(@"AISLIST_SCREEN"), aiSListItems);
-+    // ytclean (модуль Tweak.x): переключатели пишут в те же ключи, окна блок-листа и пин-кода открывает модуль по уведомлению
++    // ytclean (модуль Tweak.x), первым блоком в «настройках mod»: переключатели пишут в те же ключи, окна блок-листа и пин-кода открывает модуль по уведомлению
 +    NSArray<YMSettingsItem *> *ytcleanItems = @[
++            YMHeader(@"ytclean"),
 +            YMToggle(@"убрать шортсы везде", @"лента, подписки, поиск, каналы, похожие, история и вкладка shorts внизу", @"ytt_noShorts"),
 +            YMToggle(@"шортсы как обычные видео", @"шортс открывается в обычном плеере, без бесконечной ленты", @"ytt_shortsToRegular"),
 +            YMAction(@"заблокированные каналы", @"добавляются через ⋮ у видео → «заблокировать канал»", ^(UIViewController *vc) {
@@ -49,17 +47,24 @@ index 8704aab..8fa4e2c 100644
 +                [[NSNotificationCenter defaultCenter] postNotificationName:@"ytclean.pin" object:vc];
 +            }),
 +    ];
-+    YMRegisterSettingsGroup(@"ytclean", ytcleanItems);
 +
+     // Preferences (import/export/cache actions + update/cache toggles).
+-    NSArray<YMSettingsItem *> *prefItems = YMPreferencesItems();
++    NSArray<YMSettingsItem *> *prefItems = [ytcleanItems arrayByAddingObjectsFromArray:YMPreferencesItems()];
+     YMRegisterSettingsGroup(YMLOC(@"PERFER_HEADER"), prefItems);
  
+-    // AI channel filter, its own section on the home page.
+-    NSArray<YMSettingsItem *> *aiSListItems = YouModAiSListSettingsItems();
+-    YMRegisterSettingsGroup(YMLOC(@"AISLIST_SCREEN"), aiSListItems);
+-
      // ---- Custom YouMod home page ----
      // Cached here; the "YouMod" cell tap pushes it. Section rows are tall icon rows,
-@@ -515,24 +518,9 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+     // then the Developer block and Preferences.
+@@ -515,24 +517,8 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
      [homeItems addObject:[[YMNavAction(YMLOC(@"TABBAR"), nil, nil) withSubmenuItems:tabbarItems kind:YMSubmenuKindSettings] withIconType:66]];
      [homeItems addObject:[[YMNavAction(YMLOC(@"MISCELLANEOUS"), nil, nil) withSubmenuItems:miscItems kind:YMSubmenuKindSettings] withIconType:1101]];
      [homeItems addObject:[[YMNavAction(@"SponsorBlock", nil, nil) withSubmenuItems:nil kind:YMSubmenuKindSponsorBlock] withIconType:610]];
 -    [homeItems addObject:[[YMNavAction(YMLOC(@"AISLIST_SCREEN"), nil, nil) withSubmenuItems:aiSListItems kind:YMSubmenuKindSettings] withSystemIcon:@"sparkles"]];
-+    [homeItems addObject:[[YMNavAction(@"ytclean", nil, nil) withSubmenuItems:ytcleanItems kind:YMSubmenuKindSettings] withSystemIcon:@"hand.raised"]];
      [homeItems addObject:[[YMNavAction(YMLOC(@"PERFER_HEADER"), nil, nil) withSubmenuItems:prefItems kind:YMSubmenuKindSettings] withIconType:530]];
  
 -    // Developer block (GitHub).
@@ -80,7 +85,7 @@ index 8704aab..8fa4e2c 100644
      gYMYouModHomeItems = [homeItems copy];
  
      YTIIcon *icon = [%c(YTIIcon) new];
-@@ -570,7 +558,7 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+@@ -570,7 +556,7 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
  %ctor {
      [[NSUserDefaults standardUserDefaults] registerDefaults:@{
          AutoClearCache: @YES,

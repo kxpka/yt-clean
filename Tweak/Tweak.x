@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
+#import <dlfcn.h>
 #import <YouTubeHeader/YTInnerTubeCollectionViewController.h>
 #import <YouTubeHeader/YTIItemSectionRenderer.h>
 #import <YouTubeHeader/YTIItemSectionSupportedRenderers.h>
@@ -68,8 +69,22 @@ static void ytt_set_blocked(NSString *handle, BOOL blocked) {
     ytt_blocked_video = nil;
 }
 
+// всплывашка youmod рисуется в своём окне поверх любого экрана. YTToastResponderEvent идёт по цепочке
+// ответчиков youtube: с окна мода (оно не ответчик youtube) приложение падало, поэтому он — только запасной
 static void ytt_toast(NSString *text) {
-    [[%c(YTToastResponderEvent) eventWithMessage:text firstResponder:[%c(YTUIUtils) topViewControllerForPresenting]] send];
+    static void (*youmod_toast)(NSString *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ youmod_toast = (void (*)(NSString *))dlsym(RTLD_DEFAULT, "YouModSendToast"); });
+    if (youmod_toast) { youmod_toast(text); return; }
+    @try {
+        id responder = nil;
+        for (UIViewController *vc = [%c(YTUIUtils) topViewControllerForPresenting]; vc && !responder; vc = vc.parentViewController ?: vc.presentingViewController)
+            if ([vc respondsToSelector:@selector(parentResponder)]) responder = vc;
+        if (responder) [[%c(YTToastResponderEvent) eventWithMessage:text firstResponder:responder] send];
+        else NSLog(@"[ytclean] %@", text);
+    } @catch (NSException *e) {
+        NSLog(@"[ytclean] всплывашка не показана: %@", e);
+    }
 }
 
 static NSString *ytt_cache_path(void) {
