@@ -110,6 +110,19 @@ index 68a87ae..3f6062a 100644
      sidebar.ymIsSplitSidebar = YES; // its selected section row carries the YouMod accent color
      __weak typeof(self) weakSelf = self;
      sidebar.groupHandler = ^BOOL(NSString *title, NSArray<YMSettingsItem *> *items, NSInteger kind) {
+diff --git a/Files/YouModSettings.x b/Files/YouModSettings.x
+index 3242e9b..0f2e85b 100644
+--- a/Files/YouModSettings.x
++++ b/Files/YouModSettings.x
+@@ -983,6 +983,8 @@ static const void *kYMCachedDisplayedItemsKey = &kYMCachedDisplayedItemsKey;
+     if (key) {
+         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+         [defaults setBool:sender.on forKey:key];
++        // ytclean (Tweak.x) подтягивает шортс-фильтры youmod за переключателем «убрать шортсы везде»
++        if ([key isEqualToString:@"ytt_noShorts"]) [[NSNotificationCenter defaultCenter] postNotificationName:@"ytclean.shorts" object:nil];
+         if ([key isEqualToString:HoldToSpeedEnabled] && !sender.on) {
+             [defaults setBool:NO forKey:GlobalSpeedLocked];
+         }
 diff --git a/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings
 index eebf22b..ea07fbb 100644
 --- a/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings	

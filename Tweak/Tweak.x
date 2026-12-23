@@ -288,13 +288,15 @@ static const void *ytt_stripped_key = &ytt_stripped_key;
 %hook YTIElementRenderer
 - (NSData *)elementData {
     NSData *data = %orig;
-    if (![data isKindOfClass:NSData.class] || data.length < 64 || ![ytt_defaults boolForKey:ytt_no_shorts_key]) return data;
+    // геттер зовётся для каждого элемента интерфейса, часто на главном потоке — огромные данные не разбираем
+    if (![data isKindOfClass:NSData.class] || data.length < 64 || data.length > 4 * 1024 * 1024 || ![ytt_defaults boolForKey:ytt_no_shorts_key]) return data;
     NSArray *cached = objc_getAssociatedObject(self, ytt_stripped_key); // @[исходные данные, результат]
     if (cached.firstObject == data) return cached.lastObject;
     NSData *result = data;
     @try {
         NSString *text = ytt_text(data);
-        if (!ytt_video_id(text) && ytt_data_is_short(data, text)) result = ytt_strip_shorts(data, 0) ?: data;
+        // сначала дешёвый поиск меток шортса, регулярка по id видео — только если они есть
+        if (ytt_data_is_short(data, text) && !ytt_video_id(text)) result = ytt_strip_shorts(data, 0) ?: data;
     } @catch (NSException *e) {
         NSLog(@"[ytclean] карусель не обработана: %@", e);
     }
@@ -691,7 +693,6 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
     }
     [ytt_defaults setBool:NO forKey:@"YouModNotifyUpdates"]; // не предлагать обновиться на оригинальный youmod
     ytt_sync_youmod_shorts();
-    ytt_init_reel_tag();
     ytt_handles = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_cache_path()] ?: [NSMutableDictionary dictionary];
     if (ytt_handles.count > 20000) [ytt_handles removeAllObjects];
     ytt_pending = [NSMutableSet set];
@@ -699,16 +700,25 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
         ytt_unlocked = NO;
         @synchronized (ytt_handles) { [ytt_handles writeToFile:ytt_cache_path() atomically:YES]; }
     }];
+    // уведомления шлёт патч youmod из своих окон (главный поток), обрабатываем сразу, без очереди.
+    // NSUserDefaultsDidChangeNotification с очередью main не использовать: поток, который пишет настройки,
+    // ждёт главный поток — после входа в аккаунт youtube пишет их из фона, и запуск зависал намертво
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    [center addObserverForName:@"ytclean.blocklist" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    [center addObserverForName:@"ytclean.blocklist" object:nil queue:nil usingBlock:^(NSNotification *note) {
         if ([note.object isKindOfClass:UIViewController.class]) ytt_show_blocklist(note.object);
     }];
-    [center addObserverForName:@"ytclean.pin" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    [center addObserverForName:@"ytclean.pin" object:nil queue:nil usingBlock:^(NSNotification *note) {
         if ([note.object isKindOfClass:UIViewController.class]) ytt_set_pin(note.object);
     }];
     // «убрать шортсы везде» включили в mod — подтягиваем шортс-фильтры youmod
-    [center addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { ytt_sync_youmod_shorts(); }];
+    [center addObserverForName:@"ytclean.shorts" object:nil queue:nil usingBlock:^(NSNotification *note) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ytt_sync_youmod_shorts(); });
+    }];
     %init;
-    // мод может загрузиться после нас — классы его окон ищем, когда все библиотеки уже загружены
-    dispatch_async(dispatch_get_main_queue(), ^{ ytt_lock_mod_pages(); });
+    // мод может загрузиться после нас — классы его окон ищем, когда все библиотеки уже загружены.
+    // метку шортса тоже узнаём тут: в %ctor youtube ещё не инициализирован, трогать его protobuf рано
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ytt_lock_mod_pages();
+        ytt_init_reel_tag();
+    });
 }
