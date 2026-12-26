@@ -83,6 +83,22 @@ jobs:
           apt https://poomsmart.github.io/repo com.ps.uncappedavplayer uncapavplayer.deb
           ls -l debs
 
+      - name: safari extension «открыть в youtube» (ссылки youtube.com, m.youtube.com, youtu.be — в приложение)
+        env:
+          # billycurtis/openyoutubesafariextension, закреплённый коммит
+          EXT_COMMIT: f892c955b7fcea42a783d64526a27dd3fa885e0c
+        run: |
+          git init -q openyt && cd openyt
+          git fetch -q --depth=1 https://github.com/BillyCurtis/OpenYouTubeSafariExtension.git "$EXT_COMMIT"
+          git checkout -q FETCH_HEAD
+          ext=OpenYouTubeSafariExtension.appex
+          # свой скрипт и манифест: youtu.be, m.youtube.com, шортсы как обычные видео, без пустого окна расширения
+          cp ../Extension/manifest.json ../Extension/content.js "$ext/"
+          cp -r ../Extension/_locales/. "$ext/_locales/"
+          rm -f "$ext/background.js" "$ext/popup."*
+          chmod +x "$ext/OpenYouTubeSafariExtension"
+          mv "$ext" ../debs/
+
       - name: download ipa
         env:
           IPA_URL: ${{ inputs.ipa_url }}
@@ -104,16 +120,18 @@ jobs:
         run: |
           min_arg=""
           [ -n "${{ inputs.min_ios }}" ] && min_arg="-m ${{ inputs.min_ios }}"
-          cyan -i youtube.ipa -o stage.ipa -uwef debs/*.deb $min_arg
+          cyan -i youtube.ipa -o stage.ipa -uwef debs/*.deb debs/*.appex $min_arg
           name="YTClean_${YT_VERSION}_${YOUMOD_COMMIT}.ipa"
           python3 YouMod/tools/machohdr.py check ytextracted/Payload/YouTube.app/YouTube stage.ipa "$name"
           zip -d "$name" 'Payload/*.app/SC_Info/*' || [ $? -eq 12 ]
+          unzip -l "$name" 'Payload/YouTube.app/PlugIns/OpenYouTubeSafariExtension.appex/content.js' > /dev/null || { echo "::error::нет safari-расширения в ipa"; exit 1; }
           echo "IPA_NAME=$name" >> $GITHUB_ENV
           {
             echo "### готово"
             echo "- youtube: $YT_VERSION (минимальная ios у оригинала: $YT_MIN_IOS)"
             echo "- youmod: $YOUMOD_COMMIT"
             echo "- минимальная ios в сборке: ${{ inputs.min_ios || 'как у оригинала' }}"
+            echo "- safari-расширение «открыть в youtube»: включить в настройки → safari → расширения, доступ «разрешить»"
           } >> $GITHUB_STEP_SUMMARY
 
       - name: upload artifact

@@ -699,6 +699,67 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
 }
 %end
 
+#pragma mark - ссылки youtube
+
+// переподписанному youtube ios не отдаёт universal links: ссылка youtube.com / m.youtube.com / youtu.be,
+// которую приложение отдаёт системе, уходила в safari. переводим её на схему youtube:// — её приложение
+// открывает само (так же делает safari-расширение «открыть в youtube» из сборки, Extension/content.js)
+static NSURL *ytt_app_url(NSURL *url) {
+    NSString *scheme = url.scheme.lowercaseString, *host = url.host.lowercaseString;
+    if (!([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) return nil;
+    if (![@[@"youtube.com", @"www.youtube.com", @"m.youtube.com", @"youtu.be"] containsObject:host ?: @""]) return nil;
+    NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    NSArray<NSString *> *parts = [[components.path ?: @"" componentsSeparatedByString:@"/"] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+    NSString *first = parts.firstObject ?: @"", *second = parts.count > 1 ? parts[1] : @"";
+    NSString *(^param)(NSString *) = ^NSString *(NSString *name) {
+        for (NSURLQueryItem *item in components.queryItems) if ([item.name isEqualToString:name]) return item.value;
+        return nil;
+    };
+
+    static NSRegularExpression *id_re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ id_re = [NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9_-]+$" options:0 error:nil]; });
+    BOOL (^plain)(NSString *) = ^BOOL(NSString *text) { return text.length && [id_re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)]; };
+
+    NSString *video = nil;
+    if ([host isEqualToString:@"youtu.be"]) video = first;
+    else if ([first isEqualToString:@"watch"]) video = param(@"v");
+    else if ([@[@"shorts", @"live", @"embed", @"v"] containsObject:first]) video = second;
+    else if ([first isEqualToString:@"playlist"]) {
+        NSString *list = param(@"list");
+        return plain(list) ? [NSURL URLWithString:[@"youtube://playlist?list=" stringByAppendingString:list]] : nil;
+    } else if ([first hasPrefix:@"@"]) return [NSURL URLWithString:[@"youtube://" stringByAppendingString:first]];
+    else if ([@[@"channel", @"c", @"user"] containsObject:first] && second.length) return [NSURL URLWithString:[NSString stringWithFormat:@"youtube://%@/%@", first, second]];
+    else return nil;
+
+    if (video.length != 11 || !plain(video)) return nil;
+    // t=, list=, index= остаются, метки «поделиться» и сам id видео — нет
+    NSMutableArray<NSURLQueryItem *> *rest = [NSMutableArray array];
+    for (NSURLQueryItem *item in components.percentEncodedQueryItems)
+        if (![@[@"si", @"pp", @"feature", @"app", @"v"] containsObject:item.name]) [rest addObject:item];
+    NSURLComponents *query = [NSURLComponents new];
+    query.percentEncodedQueryItems = rest;
+    NSString *tail = rest.count ? [@"&" stringByAppendingString:query.percentEncodedQuery] : @"";
+    return [NSURL URLWithString:[NSString stringWithFormat:@"youtube://watch?v=%@%@", video, tail]];
+}
+
+%hook UIApplication
+- (void)openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenExternalURLOptionsKey, id> *)options completionHandler:(void (^)(BOOL success))completion {
+    NSURL *app_url = nil;
+    @try { app_url = ytt_app_url(url); } @catch (NSException *e) { NSLog(@"[ytclean] ссылка не разобрана: %@", e); }
+    // защита от петли: если youtube сам превращает youtube:// обратно в https, второй раз не подменяем
+    static NSString *last;
+    static CFAbsoluteTime last_time;
+    if (app_url && [last isEqualToString:url.absoluteString] && CFAbsoluteTimeGetCurrent() - last_time < 3) app_url = nil;
+    if (!app_url) { %orig; return; }
+    last = url.absoluteString;
+    last_time = CFAbsoluteTimeGetCurrent();
+    NSMutableDictionary *opts = [options mutableCopy] ?: [NSMutableDictionary dictionary];
+    [opts removeObjectForKey:UIApplicationOpenURLOptionUniversalLinksOnly];
+    %orig(app_url, opts, completion);
+}
+%end
+
 %ctor {
     [ytt_defaults registerDefaults:@{ ytt_no_shorts_key: @YES, ytt_shorts_regular_key: @YES }];
     // один раз включаем нужное в youmod: без рекламы, фоновое воспроизведение, без полки шортс
