@@ -1,5 +1,5 @@
 diff --git a/Files/Settings.x b/Files/Settings.x
-index 8704aab..de4809a 100644
+index 8704aab..1bace88 100644
 --- a/Files/Settings.x
 +++ b/Files/Settings.x
 @@ -1,6 +1,6 @@
@@ -31,20 +31,23 @@ index 8704aab..de4809a 100644
          YMHeader(YMLOC(@"CACHE")),
          YMAction(YMLOC(@"CLEARCACHE"), GetCacheSize(), ^(UIViewController *vc) {
              __weak UIViewController *weakVC = vc;
-@@ -490,14 +483,23 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+@@ -490,14 +483,26 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
      ];
      YMRegisterSettingsGroup(YMLOC(@"MISCELLANEOUS"), miscItems);
  
-+    // ytclean (модуль Tweak.x), первым блоком в «настройках mod»: переключатели пишут в те же ключи, окна блок-листа и пин-кода открывает модуль по уведомлению
++    // ytclean (модуль Tweak.x), первым блоком в «настройках mod»: переключатели пишут в те же ключи, окна блок-листа, пин-кода и журнала открывает модуль по уведомлению
 +    NSArray<YMSettingsItem *> *ytcleanItems = @[
 +            YMHeader(@"ytclean"),
-+            YMToggle(@"убрать шортсы везде", @"лента, подписки, поиск, каналы, похожие, история и вкладка shorts внизу", @"ytt_noShorts"),
-+            YMToggle(@"шортсы как обычные видео", @"шортс открывается в обычном плеере, без бесконечной ленты", @"ytt_shortsToRegular"),
-+            YMAction(@"заблокированные каналы", @"добавляются через ⋮ у видео → «заблокировать канал»", ^(UIViewController *vc) {
++            YMToggle(@"remove shorts everywhere", @"feed, subscriptions, search, channels, related videos, history, playlists, the shorts chip and the shorts tab", @"ytt_noShorts"),
++            YMToggle(@"open shorts as regular videos", @"a short plays in the regular player, without the endless feed", @"ytt_shortsToRegular"),
++            YMAction(@"blocked channels", @"add them via ⋮ next to a video → block channel", ^(UIViewController *vc) {
 +                [[NSNotificationCenter defaultCenter] postNotificationName:@"ytclean.blocklist" object:vc];
 +            }),
-+            YMAction(@"пин-код на настройки", @"спрашивается при входе в настройки youtube и mod", ^(UIViewController *vc) {
++            YMAction(@"settings pin", @"asked when you open youtube and mod settings", ^(UIViewController *vc) {
 +                [[NSNotificationCenter defaultCenter] postNotificationName:@"ytclean.pin" object:vc];
++            }),
++            YMAction(@"export debug log", @"shorts still show up somewhere? open that screen, then come back here and send this file", ^(UIViewController *vc) {
++                [[NSNotificationCenter defaultCenter] postNotificationName:@"ytclean.debug" object:vc];
 +            }),
 +    ];
 +
@@ -60,7 +63,7 @@ index 8704aab..de4809a 100644
      // ---- Custom YouMod home page ----
      // Cached here; the "YouMod" cell tap pushes it. Section rows are tall icon rows,
      // then the Developer block and Preferences.
-@@ -515,24 +517,8 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+@@ -515,24 +520,8 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
      [homeItems addObject:[[YMNavAction(YMLOC(@"TABBAR"), nil, nil) withSubmenuItems:tabbarItems kind:YMSubmenuKindSettings] withIconType:66]];
      [homeItems addObject:[[YMNavAction(YMLOC(@"MISCELLANEOUS"), nil, nil) withSubmenuItems:miscItems kind:YMSubmenuKindSettings] withIconType:1101]];
      [homeItems addObject:[[YMNavAction(@"SponsorBlock", nil, nil) withSubmenuItems:nil kind:YMSubmenuKindSponsorBlock] withIconType:610]];
@@ -85,7 +88,7 @@ index 8704aab..de4809a 100644
      gYMYouModHomeItems = [homeItems copy];
  
      YTIIcon *icon = [%c(YTIIcon) new];
-@@ -570,7 +556,7 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
+@@ -570,7 +559,7 @@ static NSArray<YMSettingsItem *> *YMPreferencesItems(void) {
  %ctor {
      [[NSUserDefaults standardUserDefaults] registerDefaults:@{
          AutoClearCache: @YES,
@@ -128,67 +131,8 @@ index 3242e9b..0f2e85b 100644
          if ([key isEqualToString:HoldToSpeedEnabled] && !sender.on) {
              [defaults setBool:NO forKey:GlobalSpeedLocked];
          }
-diff --git a/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings
-index eebf22b..ea07fbb 100644
---- a/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/de.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Tableiste";
- "MISCELLANEOUS" = "Sonstiges";
--"PERFER_HEADER" = "YouMod-Einstellungen";
-+"PERFER_HEADER" = "Mod-Einstellungen";
- "AISLIST_SCREEN" = "KI-Kanalfilter";
- "DEV_HEADER" = "Entwickler";
- "DEV_ROLE_AUTHOR" = "Autor/Inhaber";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "Download-Manager";
--"DOWNLOAD_MANAGER_DESC" = "Ersetzt den YouTube-Downloader durch den von YouMod. Lädt Videos, Audio, Untertitel und Thumbnails herunter.";
-+"DOWNLOAD_MANAGER_DESC" = "Ersetzt den YouTube-Downloader durch den von Mod. Lädt Videos, Audio, Untertitel und Thumbnails herunter.";
- "DOWNLOAD_BUTTON_POSITION" = "Position der Download-Schaltfläche";
- "UNDER_THE_PLAYER" = "Unter dem Player";
- "OVERLAY" = "Overlay";
-@@ -759,12 +759,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "Eine neue Version von YouMod (v%@) ist verfügbar. Jetzt aktualisieren?";
-+"UPDATE_AVAILABLE_MESSAGE" = "Eine neue Version von Mod (v%@) ist verfügbar. Jetzt aktualisieren?";
- "UPDATE_NOW" = "Aktualisieren";
- "UPDATE_SKIP" = "Diese Version überspringen";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Updates konnten nicht gesucht werden. Versuche es später erneut.";
--"UPDATE_UP_TO_DATE" = "YouMod ist aktuell. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod ist aktuell. (v%@)";
- 
- /* Startup video */
- 
-@@ -797,10 +797,10 @@
- "EXPORT_DESC" = "Speichert deine Einstellungen in einer .plist-Datei.";
- "RESTORE" = "Einstellungen zurücksetzen";
- "RESTORE_DESC" = "Lädt die Standardeinstellungen wie nach einer Neuinstallation.";
--"CHECK_UPDATES" = "Über YouMod-Updates benachrichtigen";
-+"CHECK_UPDATES" = "Über Mod-Updates benachrichtigen";
- "CHECK_UPDATES_DESC" = "Sucht beim ersten Start auf GitHub nach Updates und versucht es bei einem Fehler kurz erneut.";
- "CHECK_UPDATES_NOW" = "Nach Updates suchen";
--"CHECK_UPDATES_NOW_DESC" = "Jetzt auf GitHub nach einer neueren YouMod-Version suchen.";
-+"CHECK_UPDATES_NOW_DESC" = "Jetzt auf GitHub nach einer neueren Mod-Version suchen.";
- "CACHE" = "Cache-Verwaltung";
- "CLEARCACHE" = "Cache leeren";
- "AUTO_CLEARCACHE" = "Cache automatisch leeren";
-@@ -856,7 +856,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "„Als Letztes abspielen“ entfernen";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Entfernt „Als Letztes abspielen“ aus dem Kontextmenü.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Wiedergabeliste ohne Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "„Als Nächstes abspielen“ und „Als Letztes abspielen“ fügen Videos einer YouMod-Wiedergabeliste hinzu, die nach dem aktuellen Video läuft, statt Premium zu verlangen.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "„Als Nächstes abspielen“ und „Als Letztes abspielen“ fügen Videos einer Mod-Wiedergabeliste hinzu, die nach dem aktuellen Video läuft, statt Premium zu verlangen.";
- "REMOVE_DOWNLOAD_OPTION" = "„Video herunterladen“ entfernen";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Entfernt „Video herunterladen“ aus dem Kontextmenü.";
- "REMOVE_WATCH_LATER_OPTION" = "„Später ansehen“ entfernen";
 diff --git a/layout/Library/Application Support/YouMod.bundle/en.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/en.lproj/Localizable.strings
-index f3a86c5..664d6f9 100644
+index f3a86c5..0938bb7 100644
 --- a/layout/Library/Application Support/YouMod.bundle/en.lproj/Localizable.strings	
 +++ b/layout/Library/Application Support/YouMod.bundle/en.lproj/Localizable.strings	
 @@ -8,7 +8,7 @@
@@ -196,7 +140,7 @@ index f3a86c5..664d6f9 100644
  "TABBAR" = "Tab bar";
  "MISCELLANEOUS" = "Miscellaneous";
 -"PERFER_HEADER" = "YouMod perferences";
-+"PERFER_HEADER" = "Mod perferences";
++"PERFER_HEADER" = "Mod preferences";
  "AISLIST_SCREEN" = "AI channel filter";
  "DEV_HEADER" = "Developer";
  "DEV_ROLE_AUTHOR" = "Author/Owner";
@@ -246,475 +190,3 @@ index f3a86c5..664d6f9 100644
  "REMOVE_DOWNLOAD_OPTION" = "Removes 'Download video' option";
  "REMOVE_DOWNLOAD_OPTION_DESC" = "Removes 'Download video' option from the flyout menu.";
  "REMOVE_WATCH_LATER_OPTION" = "Removes 'Save to Watch later' option";
-diff --git a/layout/Library/Application Support/YouMod.bundle/fr.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/fr.lproj/Localizable.strings
-index 042a6df..9fd147f 100644
---- a/layout/Library/Application Support/YouMod.bundle/fr.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/fr.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Barre d'onglets";
- "MISCELLANEOUS" = "Divers";
--"PERFER_HEADER" = "Préférences de YouMod";
-+"PERFER_HEADER" = "Préférences de Mod";
- "AISLIST_SCREEN" = "AI channel filter";
- "DEV_HEADER" = "Developer";
- "DEV_ROLE_AUTHOR" = "Author/Owner";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "Gestionnaire de téléchargement";
--"DOWNLOAD_MANAGER_DESC" = "Remplace le téléchargeur de vidéos de YouTube par celui de YouMod. Permet de télécharger des vidéos, des pistes audio, des sous-titres et des miniatures.";
-+"DOWNLOAD_MANAGER_DESC" = "Remplace le téléchargeur de vidéos de YouTube par celui de Mod. Permet de télécharger des vidéos, des pistes audio, des sous-titres et des miniatures.";
- "DOWNLOAD_BUTTON_POSITION" = "Download button position";
- "UNDER_THE_PLAYER" = "Under the player";
- "OVERLAY" = "Overlay";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "A new version of YouMod (v%@) is available. Do you want to update?";
-+"UPDATE_AVAILABLE_MESSAGE" = "A new version of Mod (v%@) is available. Do you want to update?";
- "UPDATE_NOW" = "Update";
- "UPDATE_SKIP" = "Skip this version";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Couldn't check for updates. Try again later.";
--"UPDATE_UP_TO_DATE" = "YouMod is up to date. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod is up to date. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "Exporter vos préférences dans un fichier .plist.";
- "RESTORE" = "Restaurer les paramètres";
- "RESTORE_DESC" = "Charger les paramètres par défaut comme lors d'une nouvelle installation.";
--"CHECK_UPDATES" = "Notify about YouMod updates";
-+"CHECK_UPDATES" = "Notify about Mod updates";
- "CHECK_UPDATES_DESC" = "Check GitHub for updates on first startup; retry briefly if the request fails.";
- "CHECK_UPDATES_NOW" = "Check for updates";
--"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer YouMod version right now.";
-+"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer Mod version right now.";
- "CACHE" = "Gestion du cache";
- "CLEARCACHE" = "Vider le cache";
- "AUTO_CLEARCACHE" = "Vider le cache automatiquement";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "Supprimer l'option 'Lire en dernier dans la file'";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Supprime l'option 'Lire en dernier dans la file d'attente' du menu contextuel.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Play queue without Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a YouMod queue that plays after the current video, instead of asking for Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a Mod queue that plays after the current video, instead of asking for Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "Supprimer l'option 'Télécharger la vidéo'";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Supprime l'option de téléchargement de vidéo par défaut du menu contextuel.";
- "REMOVE_WATCH_LATER_OPTION" = "Supprimer l'option 'À regarder plus tard'";
-diff --git a/layout/Library/Application Support/YouMod.bundle/it.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/it.lproj/Localizable.strings
-index e2a8b24..fbc5572 100644
---- a/layout/Library/Application Support/YouMod.bundle/it.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/it.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Barra delle schede";
- "MISCELLANEOUS" = "Varie";
--"PERFER_HEADER" = "Preferenze di YouMod";
-+"PERFER_HEADER" = "Preferenze di Mod";
- "AISLIST_SCREEN" = "AI channel filter";
- "DEV_HEADER" = "Developer";
- "DEV_ROLE_AUTHOR" = "Author/Owner";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "Gestore download";
--"DOWNLOAD_MANAGER_DESC" = "Sostituisce il downloader di video di YouTube con quello di YouMod. Consente di scaricare video, audio, sottotitoli e miniature.";
-+"DOWNLOAD_MANAGER_DESC" = "Sostituisce il downloader di video di YouTube con quello di Mod. Consente di scaricare video, audio, sottotitoli e miniature.";
- "DOWNLOAD_BUTTON_POSITION" = "Download button position";
- "UNDER_THE_PLAYER" = "Under the player";
- "OVERLAY" = "Overlay";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "A new version of YouMod (v%@) is available. Do you want to update?";
-+"UPDATE_AVAILABLE_MESSAGE" = "A new version of Mod (v%@) is available. Do you want to update?";
- "UPDATE_NOW" = "Update";
- "UPDATE_SKIP" = "Skip this version";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Couldn't check for updates. Try again later.";
--"UPDATE_UP_TO_DATE" = "YouMod is up to date. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod is up to date. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "Invia le tue preferenze in un file .plist.";
- "RESTORE" = "Ripristina impostazioni";
- "RESTORE_DESC" = "Carica le impostazioni predefinite come in una nuova installazione.";
--"CHECK_UPDATES" = "Notify about YouMod updates";
-+"CHECK_UPDATES" = "Notify about Mod updates";
- "CHECK_UPDATES_DESC" = "Check GitHub for updates on first startup; retry briefly if the request fails.";
- "CHECK_UPDATES_NOW" = "Check for updates";
--"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer YouMod version right now.";
-+"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer Mod version right now.";
- "CACHE" = "Gestione cache";
- "CLEARCACHE" = "Svuota cache";
- "AUTO_CLEARCACHE" = "Svuota automaticamente la cache";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "Rimuovi opzione 'Riproduci per ultimo in coda'";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Rimuove l'opzione 'Riproduci per ultimo in coda' dal menu a comparsa.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Play queue without Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a YouMod queue that plays after the current video, instead of asking for Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a Mod queue that plays after the current video, instead of asking for Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "Rimuovi opzione 'Scarica video'";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Rimuove l'opzione 'Scarica video' dal menu a comparsa.";
- "REMOVE_WATCH_LATER_OPTION" = "Rimuovi opzione 'Salva in Guarda più tardi'";
-diff --git a/layout/Library/Application Support/YouMod.bundle/ko.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/ko.lproj/Localizable.strings
-index 42f3157..fd18834 100644
---- a/layout/Library/Application Support/YouMod.bundle/ko.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/ko.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "탭 메뉴";
- "MISCELLANEOUS" = "기타";
--"PERFER_HEADER" = "YouMod 환경설정";
-+"PERFER_HEADER" = "Mod 환경설정";
- "AISLIST_SCREEN" = "AI 채널 필터";
- "DEV_HEADER" = "개발자";
- "DEV_ROLE_AUTHOR" = "제작자/소유자";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "다운로드 관리자";
--"DOWNLOAD_MANAGER_DESC" = "YouTube의 동영상 다운로더를 YouMod 다운로더로 대체합니다. 동영상, 오디오, 자막, 썸네일을 다운로드할 수 있습니다.";
-+"DOWNLOAD_MANAGER_DESC" = "YouTube의 동영상 다운로더를 Mod 다운로더로 대체합니다. 동영상, 오디오, 자막, 썸네일을 다운로드할 수 있습니다.";
- "DOWNLOAD_BUTTON_POSITION" = "다운로드 버튼 위치";
- "UNDER_THE_PLAYER" = "플레이어 아래";
- "OVERLAY" = "오버레이";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "YouMod 새 버전(v%@)이 있습니다. 업데이트하시겠습니까?";
-+"UPDATE_AVAILABLE_MESSAGE" = "Mod 새 버전(v%@)이 있습니다. 업데이트하시겠습니까?";
- "UPDATE_NOW" = "업데이트";
- "UPDATE_SKIP" = "이 버전 건너뛰기";
- "UPDATE" = "업데이트";
- "UPDATE_CHECK_FAILED" = "업데이트를 확인할 수 없습니다. 나중에 다시 시도해주세요.";
--"UPDATE_UP_TO_DATE" = "YouMod가 최신 버전입니다. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod가 최신 버전입니다. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "환경설정을 .plist 파일로 내보냅니다.";
- "RESTORE" = "설정 복원";
- "RESTORE_DESC" = "처음 설치했을 때와 같은 기본 설정을 불러옵니다.";
--"CHECK_UPDATES" = "YouMod 업데이트 알림";
-+"CHECK_UPDATES" = "Mod 업데이트 알림";
- "CHECK_UPDATES_DESC" = "처음 실행할 때 GitHub에서 업데이트를 확인하고, 요청에 실패하면 잠시 다시 시도합니다.";
- "CHECK_UPDATES_NOW" = "업데이트 확인";
--"CHECK_UPDATES_NOW_DESC" = "지금 GitHub에서 새 YouMod 버전을 확인합니다.";
-+"CHECK_UPDATES_NOW_DESC" = "지금 GitHub에서 새 Mod 버전을 확인합니다.";
- "CACHE" = "캐시 관리";
- "CLEARCACHE" = "캐시 지우기";
- "AUTO_CLEARCACHE" = "캐시 자동 삭제";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "'대기열의 마지막에 재생' 옵션 제거";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "팝업 메뉴에서 '대기열의 마지막에 재생' 옵션을 제거합니다.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Premium 없이 현재 재생목록 사용";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'대기열의 다음에 재생'과 '대기열의 마지막에 재생'을 누르면 Premium 안내 대신, 현재 동영상 다음에 재생되는 YouMod 재생목록에 동영상이 추가됩니다.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'대기열의 다음에 재생'과 '대기열의 마지막에 재생'을 누르면 Premium 안내 대신, 현재 동영상 다음에 재생되는 Mod 재생목록에 동영상이 추가됩니다.";
- "REMOVE_DOWNLOAD_OPTION" = "'동영상 오프라인 저장' 옵션 제거";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "팝업 메뉴에서 '동영상 오프라인 저장' 옵션을 제거합니다.";
- "REMOVE_WATCH_LATER_OPTION" = "'나중에 볼 동영상에 저장' 옵션 제거";
-diff --git a/layout/Library/Application Support/YouMod.bundle/ru.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/ru.lproj/Localizable.strings
-index 043bd3f..16f3e0f 100644
---- a/layout/Library/Application Support/YouMod.bundle/ru.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/ru.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Панель вкладок";
- "MISCELLANEOUS" = "Разное";
--"PERFER_HEADER" = "Настройки YouMod";
-+"PERFER_HEADER" = "Настройки Mod";
- "AISLIST_SCREEN" = "Фильтр ИИ-каналов";
- "DEV_HEADER" = "Разработчик";
- "DEV_ROLE_AUTHOR" = "Автор/владелец";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "Менеджер загрузок";
--"DOWNLOAD_MANAGER_DESC" = "Заменяет загрузчик видео YouTube на загрузчик YouMod. Позволяет скачивать видео, аудио, субтитры и превью.";
-+"DOWNLOAD_MANAGER_DESC" = "Заменяет загрузчик видео YouTube на загрузчик Mod. Позволяет скачивать видео, аудио, субтитры и превью.";
- "DOWNLOAD_BUTTON_POSITION" = "Расположение кнопки скачивания";
- "UNDER_THE_PLAYER" = "Под плеером";
- "OVERLAY" = "Оверлей";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "Доступна новая версия YouMod (v%@). Обновить?";
-+"UPDATE_AVAILABLE_MESSAGE" = "Доступна новая версия Mod (v%@). Обновить?";
- "UPDATE_NOW" = "Обновить";
- "UPDATE_SKIP" = "Пропустить эту версию";
- "UPDATE" = "Обновление";
- "UPDATE_CHECK_FAILED" = "Не удалось проверить обновления. Попробуйте позже.";
--"UPDATE_UP_TO_DATE" = "У вас последняя версия YouMod. (v%@)";
-+"UPDATE_UP_TO_DATE" = "У вас последняя версия Mod. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "Сохраняет ваши настройки в файл .plist.";
- "RESTORE" = "Восстановить настройки";
- "RESTORE_DESC" = "Загружает настройки по умолчанию, как при чистой установке.";
--"CHECK_UPDATES" = "Уведомлять об обновлениях YouMod";
-+"CHECK_UPDATES" = "Уведомлять об обновлениях Mod";
- "CHECK_UPDATES_DESC" = "Проверяет обновления на GitHub при первом запуске; при неудаче ненадолго повторяет запрос.";
- "CHECK_UPDATES_NOW" = "Проверить обновления";
--"CHECK_UPDATES_NOW_DESC" = "Проверить прямо сейчас, есть ли на GitHub новая версия YouMod.";
-+"CHECK_UPDATES_NOW_DESC" = "Проверить прямо сейчас, есть ли на GitHub новая версия Mod.";
- "CACHE" = "Управление кэшем";
- "CLEARCACHE" = "Очистить кэш";
- "AUTO_CLEARCACHE" = "Автоочистка кэша";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "Убрать опцию «Воспроизвести последним в очереди»";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Удаляет опцию «Воспроизвести последним в очереди» из контекстного меню.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Очередь воспроизведения без Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "«Воспроизвести следующим в очереди» и «Воспроизвести последним в очереди» добавляют видео в очередь YouMod, которая играет после текущего видео, вместо предложения оформить Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "«Воспроизвести следующим в очереди» и «Воспроизвести последним в очереди» добавляют видео в очередь Mod, которая играет после текущего видео, вместо предложения оформить Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "Убрать опцию «Скачать видео»";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Удаляет опцию «Скачать видео» из контекстного меню.";
- "REMOVE_WATCH_LATER_OPTION" = "Убрать опцию сохранения в «Смотреть позже»";
-diff --git a/layout/Library/Application Support/YouMod.bundle/th.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/th.lproj/Localizable.strings
-index 262b3c7..6766fe6 100644
---- a/layout/Library/Application Support/YouMod.bundle/th.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/th.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "แท็บนำทาง";
- "MISCELLANEOUS" = "อื่นๆ";
--"PERFER_HEADER" = "การตั้งค่า YouMod";
-+"PERFER_HEADER" = "การตั้งค่า Mod";
- "AISLIST_SCREEN" = "ตัวกรองช่อง AI";
- "DEV_HEADER" = "นักพัฒนา";
- "DEV_ROLE_AUTHOR" = "ผู้สร้าง/เจ้าของ";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "ตัวจัดการดาวน์โหลด";
--"DOWNLOAD_MANAGER_DESC" = "แทนที่ตัวดาวน์โหลดวิดีโอของ YouTube ด้วยของ YouMod รองรับการดาวน์โหลดวิดีโอ เสียง คำบรรยาย และปกคลิป";
-+"DOWNLOAD_MANAGER_DESC" = "แทนที่ตัวดาวน์โหลดวิดีโอของ YouTube ด้วยของ Mod รองรับการดาวน์โหลดวิดีโอ เสียง คำบรรยาย และปกคลิป";
- "DOWNLOAD_BUTTON_POSITION" = "ตำแหน่งปุ่มดาวน์โหลด";
- "UNDER_THE_PLAYER" = "ใต้เครื่องเล่น";
- "OVERLAY" = "โอเวอร์เลย์";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "พบ YouMod เวอร์ชันใหม่ (v%@) ต้องการอัปเดตหรือไม่?";
-+"UPDATE_AVAILABLE_MESSAGE" = "พบ Mod เวอร์ชันใหม่ (v%@) ต้องการอัปเดตหรือไม่?";
- "UPDATE_NOW" = "อัปเดต";
- "UPDATE_SKIP" = "ข้ามเวอร์ชันนี้";
- "UPDATE" = "อัปเดต";
- "UPDATE_CHECK_FAILED" = "ไม่สามารถตรวจสอบการอัปเดตได้ ลองใหม่ภายหลัง";
--"UPDATE_UP_TO_DATE" = "YouMod เป็นเวอร์ชันล่าสุดแล้ว (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod เป็นเวอร์ชันล่าสุดแล้ว (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "ส่งออกการตั้งค่าไปยังไฟล์ .plist";
- "RESTORE" = "คืนค่าการตั้งค่า";
- "RESTORE_DESC" = "โหลดการตั้งค่าค่าเริ่มต้นเหมือนติดตั้งใหม่";
--"CHECK_UPDATES" = "แจ้งเตือนเมื่อมีอัปเดต YouMod";
-+"CHECK_UPDATES" = "แจ้งเตือนเมื่อมีอัปเดต Mod";
- "CHECK_UPDATES_DESC" = "ตรวจสอบการอัปเดตจาก GitHub เมื่อเปิด YouTube ครั้งแรก และลองใหม่อีกไม่กี่ครั้งหากคำขอล้มเหลว";
- "CHECK_UPDATES_NOW" = "ตรวจสอบการอัปเดตตอนนี้";
--"CHECK_UPDATES_NOW_DESC" = "ตรวจสอบ GitHub หาเวอร์ชัน YouMod ใหม่ทันที";
-+"CHECK_UPDATES_NOW_DESC" = "ตรวจสอบ GitHub หาเวอร์ชัน Mod ใหม่ทันที";
- "CACHE" = "การจัดการแคช";
- "CLEARCACHE" = "ล้างแคช";
- "AUTO_CLEARCACHE" = "ล้างแคชอัตโนมัติ";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "ลบตัวเลือก 'เล่นเป็นรายการสุดท้ายในคิว'";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "ลบตัวเลือก 'เล่นเป็นรายการสุดท้ายในคิว' ออกจากเมนูป๊อปอัป";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "เล่นคิวโดยไม่ต้องมี Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'เล่นถัดไปในคิว' และ 'เล่นท้ายสุดในคิว' จะเพิ่มวิดีโอเข้าคิวของ YouMod ที่เล่นหลังวิดีโอปัจจุบัน แทนที่จะขอให้สมัคร Premium";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'เล่นถัดไปในคิว' และ 'เล่นท้ายสุดในคิว' จะเพิ่มวิดีโอเข้าคิวของ Mod ที่เล่นหลังวิดีโอปัจจุบัน แทนที่จะขอให้สมัคร Premium";
- "REMOVE_DOWNLOAD_OPTION" = "ลบตัวเลือก 'ดาวน์โหลดวิดีโอ'";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "ลบตัวเลือก 'ดาวน์โหลดวิดีโอ' ออกจากเมนูป๊อปอัป";
- "REMOVE_WATCH_LATER_OPTION" = "ลบตัวเลือก 'บันทึกไปยังดูภายหลัง'";
-diff --git a/layout/Library/Application Support/YouMod.bundle/tr.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/tr.lproj/Localizable.strings
-index c7ec6b4..6ad7016 100644
---- a/layout/Library/Application Support/YouMod.bundle/tr.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/tr.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Sekme çubuğu";
- "MISCELLANEOUS" = "Çeşitli";
--"PERFER_HEADER" = "YouMod tercihleri";
-+"PERFER_HEADER" = "Mod tercihleri";
- "AISLIST_SCREEN" = "AI channel filter";
- "DEV_HEADER" = "Developer";
- "DEV_ROLE_AUTHOR" = "Author/Owner";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "İndirme yöneticisi";
--"DOWNLOAD_MANAGER_DESC" = "YouTube'un video indiricisini YouMod indiricisi ile değiştirir. Videoları, sesleri, altyazıları ve küçük resimleri indirme imkanı sunar.";
-+"DOWNLOAD_MANAGER_DESC" = "YouTube'un video indiricisini Mod indiricisi ile değiştirir. Videoları, sesleri, altyazıları ve küçük resimleri indirme imkanı sunar.";
- "DOWNLOAD_BUTTON_POSITION" = "Download button position";
- "UNDER_THE_PLAYER" = "Under the player";
- "OVERLAY" = "Overlay";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "A new version of YouMod (v%@) is available. Do you want to update?";
-+"UPDATE_AVAILABLE_MESSAGE" = "A new version of Mod (v%@) is available. Do you want to update?";
- "UPDATE_NOW" = "Update";
- "UPDATE_SKIP" = "Skip this version";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Couldn't check for updates. Try again later.";
--"UPDATE_UP_TO_DATE" = "YouMod is up to date. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod is up to date. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "Tercihlerinizi bir .plist dosyasına aktarın.";
- "RESTORE" = "Ayarları sıfırla";
- "RESTORE_DESC" = "Sıfır kurulumdaki gibi varsayılan ayarları yükler.";
--"CHECK_UPDATES" = "Notify about YouMod updates";
-+"CHECK_UPDATES" = "Notify about Mod updates";
- "CHECK_UPDATES_DESC" = "Check GitHub for updates on first startup; retry briefly if the request fails.";
- "CHECK_UPDATES_NOW" = "Check for updates";
--"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer YouMod version right now.";
-+"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer Mod version right now.";
- "CACHE" = "Önbellek yönetimi";
- "CLEARCACHE" = "Önbelleği temizle";
- "AUTO_CLEARCACHE" = "Otomatik önbellek temizleme";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "'Sırada son olarak oynat' seçeneğini kaldır";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Açılır menüden 'Sırada son olarak oynat' seçeneğini kaldırır.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Play queue without Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a YouMod queue that plays after the current video, instead of asking for Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a Mod queue that plays after the current video, instead of asking for Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "'Videoyu indir' seçeneğini kaldır";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Açılır menüden 'Videoyu indir' seçeneğini kaldırır.";
- "REMOVE_WATCH_LATER_OPTION" = "'Daha sonra izle'ye kaydet' seçeneğini kaldır";
-diff --git a/layout/Library/Application Support/YouMod.bundle/vi.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/vi.lproj/Localizable.strings
-index d89a152..6053b02 100644
---- a/layout/Library/Application Support/YouMod.bundle/vi.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/vi.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "Thanh tab";
- "MISCELLANEOUS" = "Khác";
--"PERFER_HEADER" = "Tùy chọn YouMod";
-+"PERFER_HEADER" = "Tùy chọn Mod";
- "AISLIST_SCREEN" = "AI channel filter";
- "DEV_HEADER" = "Developer";
- "DEV_ROLE_AUTHOR" = "Author/Owner";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "Trình quản lý tải xuống";
--"DOWNLOAD_MANAGER_DESC" = "Thay trình tải video của YouTube bằng trình tải của YouMod. Cho phép tải video, âm thanh, phụ đề và hình thu nhỏ.";
-+"DOWNLOAD_MANAGER_DESC" = "Thay trình tải video của YouTube bằng trình tải của Mod. Cho phép tải video, âm thanh, phụ đề và hình thu nhỏ.";
- "DOWNLOAD_BUTTON_POSITION" = "Download button position";
- "UNDER_THE_PLAYER" = "Under the player";
- "OVERLAY" = "Overlay";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "A new version of YouMod (v%@) is available. Do you want to update?";
-+"UPDATE_AVAILABLE_MESSAGE" = "A new version of Mod (v%@) is available. Do you want to update?";
- "UPDATE_NOW" = "Update";
- "UPDATE_SKIP" = "Skip this version";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Couldn't check for updates. Try again later.";
--"UPDATE_UP_TO_DATE" = "YouMod is up to date. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod is up to date. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "Xuất tùy chọn của bạn ra tệp .plist.";
- "RESTORE" = "Khôi phục cài đặt";
- "RESTORE_DESC" = "Tải cài đặt mặc định như khi cài đặt mới.";
--"CHECK_UPDATES" = "Notify about YouMod updates";
-+"CHECK_UPDATES" = "Notify about Mod updates";
- "CHECK_UPDATES_DESC" = "Check GitHub for updates on first startup; retry briefly if the request fails.";
- "CHECK_UPDATES_NOW" = "Check for updates";
--"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer YouMod version right now.";
-+"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer Mod version right now.";
- "CACHE" = "Quản lý bộ nhớ đệm";
- "CLEARCACHE" = "Xóa bộ nhớ đệm";
- "AUTO_CLEARCACHE" = "Tự động xóa bộ nhớ đệm";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "Xóa tùy chọn 'Phát cuối trong hàng đợi'";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "Xóa tùy chọn 'Phát cuối trong hàng đợi' khỏi menu bật ra.";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Play queue without Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a YouMod queue that plays after the current video, instead of asking for Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a Mod queue that plays after the current video, instead of asking for Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "Xóa tùy chọn 'Tải video xuống'";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "Xóa tùy chọn 'Tải video xuống' khỏi menu bật ra.";
- "REMOVE_WATCH_LATER_OPTION" = "Xóa tùy chọn 'Lưu vào Xem sau'";
-diff --git a/layout/Library/Application Support/YouMod.bundle/zh-CN.lproj/Localizable.strings b/layout/Library/Application Support/YouMod.bundle/zh-CN.lproj/Localizable.strings
-index 47909c5..2afe96a 100644
---- a/layout/Library/Application Support/YouMod.bundle/zh-CN.lproj/Localizable.strings	
-+++ b/layout/Library/Application Support/YouMod.bundle/zh-CN.lproj/Localizable.strings	
-@@ -8,7 +8,7 @@
- "SHORTS" = "Shorts";
- "TABBAR" = "标签栏";
- "MISCELLANEOUS" = "其他";
--"PERFER_HEADER" = "YouMod 偏好设置";
-+"PERFER_HEADER" = "Mod 偏好设置";
- "AISLIST_SCREEN" = "AI channel filter";
- "DEV_HEADER" = "Developer";
- "DEV_ROLE_AUTHOR" = "Author/Owner";
-@@ -21,7 +21,7 @@
- /* Download settings */
- 
- "DOWNLOAD_MANAGER" = "下载管理器";
--"DOWNLOAD_MANAGER_DESC" = "用 YouMod 的下载器替换 YouTube 原生下载器。支持下载视频、音频、字幕和缩略图。";
-+"DOWNLOAD_MANAGER_DESC" = "用 Mod 的下载器替换 YouTube 原生下载器。支持下载视频、音频、字幕和缩略图。";
- "DOWNLOAD_BUTTON_POSITION" = "Download button position";
- "UNDER_THE_PLAYER" = "Under the player";
- "OVERLAY" = "Overlay";
-@@ -757,12 +757,12 @@
- 
- /* Updates */
- 
--"UPDATE_AVAILABLE_MESSAGE" = "A new version of YouMod (v%@) is available. Do you want to update?";
-+"UPDATE_AVAILABLE_MESSAGE" = "A new version of Mod (v%@) is available. Do you want to update?";
- "UPDATE_NOW" = "Update";
- "UPDATE_SKIP" = "Skip this version";
- "UPDATE" = "Update";
- "UPDATE_CHECK_FAILED" = "Couldn't check for updates. Try again later.";
--"UPDATE_UP_TO_DATE" = "YouMod is up to date. (v%@)";
-+"UPDATE_UP_TO_DATE" = "Mod is up to date. (v%@)";
- 
- /* Startup video */
- 
-@@ -795,10 +795,10 @@
- "EXPORT_DESC" = "将您的偏好设置导出为 .plist 文件。";
- "RESTORE" = "恢复设置";
- "RESTORE_DESC" = "恢复为全新安装时的默认设置。";
--"CHECK_UPDATES" = "Notify about YouMod updates";
-+"CHECK_UPDATES" = "Notify about Mod updates";
- "CHECK_UPDATES_DESC" = "Check GitHub for updates on first startup; retry briefly if the request fails.";
- "CHECK_UPDATES_NOW" = "Check for updates";
--"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer YouMod version right now.";
-+"CHECK_UPDATES_NOW_DESC" = "Check GitHub for a newer Mod version right now.";
- "CACHE" = "缓存管理";
- "CLEARCACHE" = "清除缓存";
- "AUTO_CLEARCACHE" = "自动清除缓存";
-@@ -854,7 +854,7 @@
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION" = "移除“最后播放”选项";
- "REMOVE_PLAY_IN_LAST_QUEUE_OPTION_DESC" = "从浮动菜单中移除“最后播放”选项。";
- "PLAY_QUEUE_WITHOUT_PREMIUM" = "Play queue without Premium";
--"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a YouMod queue that plays after the current video, instead of asking for Premium.";
-+"PLAY_QUEUE_WITHOUT_PREMIUM_DESC" = "'Play next in queue' and 'Play last in queue' add videos to a Mod queue that plays after the current video, instead of asking for Premium.";
- "REMOVE_DOWNLOAD_OPTION" = "移除“下载视频”选项";
- "REMOVE_DOWNLOAD_OPTION_DESC" = "从浮动菜单中移除“下载视频”选项。";
- "REMOVE_WATCH_LATER_OPTION" = "移除“保存到稍后观看”选项";

@@ -1,7 +1,7 @@
 // ytclean: дополнения поверх youmod (tonwalter888/youmod, gplv3).
 // youmod даёт рекламу, фон, шортсы в ленте и прочее; здесь — блок-лист каналов, пин-код на настройки,
-// шортсы в поиске/каналах/похожих и открытие шортсов как обычных видео.
-// фильтрация ленты и поиск @handle в данных сделаны по образцу youmod.
+// шортсы везде (поиск, каналы, похожие, плейлисты, карусели, чип «Shorts») и открытие шортсов как обычных видео.
+// фильтрация ленты и поиск @handle в данных сделаны по образцу youmod. весь текст интерфейса — на английском.
 
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -25,6 +25,7 @@
 #import <YouTubeHeader/YTIPivotBarRenderer.h>
 #import <YouTubeHeader/YTIPivotBarSupportedRenderers.h>
 #import <YouTubeHeader/YTIPivotBarIconOnlyItemRenderer.h>
+#import <YouTubeHeader/YTIPlaylistVideoListRenderer.h>
 
 @interface YTInnerTubeCollectionViewController (ytt)
 - (void)displaySectionsWithReloadingSectionControllerByRenderer:(id)renderer;
@@ -45,6 +46,14 @@
 
 @interface YTICommand (ytt)
 - (BOOL)hasReelWatchEndpoint;
+@end
+
+// поля protobuf, которых нет в заголовках
+@interface GPBMessage (ytt)
+- (BOOL)hasElementRenderer;
+- (BOOL)hasPlaylistVideoRenderer;
+- (BOOL)hasPlaylistVideoListRenderer;
+- (id)playlistVideoListRenderer;
 @end
 
 #define ytt_defaults [NSUserDefaults standardUserDefaults]
@@ -83,7 +92,7 @@ static void ytt_toast(NSString *text) {
         if (responder) [[%c(YTToastResponderEvent) eventWithMessage:text firstResponder:responder] send];
         else NSLog(@"[ytclean] %@", text);
     } @catch (NSException *e) {
-        NSLog(@"[ytclean] всплывашка не показана: %@", e);
+        NSLog(@"[ytclean] toast not shown: %@", e);
     }
 }
 
@@ -113,20 +122,6 @@ static void ytt_fetch_handle(NSString *video_id, void (^done)(NSString *handle))
 
 static NSString *ytt_text(NSData *data) {
     return [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
-}
-
-// id видео по превью; если видео несколько (плейлист, микс) — nil
-static NSString *ytt_video_id(NSString *text) {
-    static NSRegularExpression *re;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"i\\.ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{11})/" options:0 error:nil]; });
-    NSString *found = nil;
-    for (NSTextCheckingResult *match in [re matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
-        NSString *candidate = [text substringWithRange:[match rangeAtIndex:1]];
-        if (found && ![found isEqualToString:candidate]) return nil;
-        found = candidate;
-    }
-    return found;
 }
 
 // строки вида "/@handle" внутри protobuf (длина строки стоит перед ней)
@@ -164,7 +159,7 @@ static void ytt_init_reel_tag(void) {
         if (found.location == NSNotFound || found.location < 2 || found.location > 6) return;
         ytt_reel_tag = [data subdataWithRange:NSMakeRange(0, found.location - 1)]; // тег поля без байта длины
     } @catch (NSException *e) {
-        NSLog(@"[ytclean] метка reelWatchEndpoint не найдена: %@", e);
+        NSLog(@"[ytclean] reelWatchEndpoint tag not found: %@", e);
     }
 }
 
@@ -189,10 +184,146 @@ static BOOL ytt_data_is_short(NSData *data, NSString *text) {
     return [text containsString:@"/shorts/"] || [text containsString:@"/oar"] || ytt_has_reel_command(data);
 }
 
-#pragma mark - вырезание карточек шортсов из карусели (вкладка «вы» → история и т.п.)
+// строка ровно «Shorts» (перед ней байт длины 6): заголовок плитки «shorts · n watched», чип и вкладка shorts.
+// youtube не переводит это слово, в том числе в русском интерфейсе
+static BOOL ytt_has_shorts_title(NSData *data) {
+    static NSData *needle;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ needle = [NSData dataWithBytes:"\x06Shorts" length:7]; });
+    return data.length >= needle.length && [data rangeOfData:needle options:0 range:NSMakeRange(0, data.length)].location != NSNotFound;
+}
+
+// длительность до 3:00 строкой вида «2:08» (перед ней байт длины 4): такое видео может оказаться шортсом
+static BOOL ytt_short_duration(NSData *data) {
+    const uint8_t *b = (const uint8_t *)data.bytes;
+    NSUInteger n = data.length;
+    for (NSUInteger i = 0; i + 4 < n; i++) {
+        if (b[i] != 0x04 || b[i + 2] != ':') continue;
+        uint8_t m = b[i + 1], s1 = b[i + 3], s2 = b[i + 4];
+        if (m < '0' || m > '3' || s1 < '0' || s1 > '5' || s2 < '0' || s2 > '9') continue;
+        if (m == '3' && (s1 != '0' || s2 != '0')) continue;
+        return YES;
+    }
+    return NO;
+}
+
+static NSSet<NSString *> *ytt_video_ids(NSString *text) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"i\\.ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{11})/" options:0 error:nil]; });
+    NSMutableSet *ids = [NSMutableSet set];
+    for (NSTextCheckingResult *match in [re matchesInString:text options:0 range:NSMakeRange(0, text.length)])
+        [ids addObject:[text substringWithRange:[match rangeAtIndex:1]]];
+    return ids;
+}
+
+// id видео по превью; если видео несколько (плейлист, микс, карусель) или нет совсем — nil
+static NSString *ytt_video_id(NSString *text) {
+    NSSet *ids = ytt_video_ids(text);
+    return ids.count == 1 ? ids.anyObject : nil;
+}
+
+// карточка плейлиста (понравившиеся, смотреть позже, свои плейлисты): её не трогаем, даже если превью — шортс
+static BOOL ytt_is_playlist_card(NSString *text) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^A-Za-z0-9_-])VL(?:LL|WL|LM|PL|OL|RD|FL|UU|SE)" options:0 error:nil]; });
+    return [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] != nil;
+}
+
+#pragma mark - проверка «шортс или нет» по ссылке youtube.com/shorts/id
+
+// у шортса в плейлисте (понравившиеся и т.п.) и в обычной ленте может не быть ни одной метки. youtube сам
+// отвечает: /shorts/id обычного видео перенаправляет на /watch, у шортса — открывается. спрашиваем только
+// про видео до 3 минут, без куки аккаунта, ответ кэшируем навсегда
+static NSMutableDictionary<NSString *, NSNumber *> *ytt_shorts_known; // id видео -> @YES шортс, @NO обычное
+static NSMutableSet<NSString *> *ytt_probe_pending, *ytt_probe_failed;
+static NSMutableDictionary<NSNumber *, NSNumber *> *ytt_probe_results;      // задача -> 1 шортс, 0 обычное
+static NSMutableDictionary<NSNumber *, void (^)(int)> *ytt_probe_callbacks;
+
+static NSNumber *ytt_known_short(NSString *video_id) {
+    @synchronized (ytt_shorts_known) { return ytt_shorts_known[video_id]; }
+}
+
+static NSString *ytt_known_path(void) {
+    return [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"ytt_shorts.plist"];
+}
+
+@interface ytt_probe_delegate : NSObject <NSURLSessionDataDelegate>
+@end
+
+@implementation ytt_probe_delegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
+    NSString *path = request.URL.path ?: @"", *host = request.URL.host.lowercaseString ?: @"";
+    if ([path hasPrefix:@"/shorts/"] && [host hasSuffix:@"youtube.com"]) { completion(request); return; } // например, на m.youtube.com
+    if ([path hasPrefix:@"/watch"]) @synchronized (ytt_probe_results) { ytt_probe_results[@(task.taskIdentifier)] = @0; }
+    completion(nil); // /watch — обычное видео; страница согласия и прочее — ответа нет
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+    if ([http isKindOfClass:NSHTTPURLResponse.class] && http.statusCode == 200 && [http.URL.path hasPrefix:@"/shorts/"])
+        @synchronized (ytt_probe_results) { ytt_probe_results[@(task.taskIdentifier)] = @1; }
+    completion(NSURLSessionResponseCancel); // саму страницу не качаем
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    NSNumber *key = @(task.taskIdentifier), *result;
+    void (^callback)(int);
+    @synchronized (ytt_probe_results) {
+        result = ytt_probe_results[key];
+        callback = ytt_probe_callbacks[key];
+        [ytt_probe_results removeObjectForKey:key];
+        [ytt_probe_callbacks removeObjectForKey:key];
+    }
+    if (callback) callback(result ? result.intValue : -1);
+}
+@end
+
+static NSURLSession *ytt_probe_session(void) {
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        config.HTTPMaximumConnectionsPerHost = 4;
+        config.HTTPShouldSetCookies = NO;
+        config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+        config.timeoutIntervalForRequest = 15;
+        session = [NSURLSession sessionWithConfiguration:config delegate:[ytt_probe_delegate new] delegateQueue:nil];
+    });
+    return session;
+}
+
+static void ytt_probe_short(NSString *video_id, void (^done)(BOOL is_short)) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"https://www.youtube.com/shorts/" stringByAppendingString:video_id]]];
+    request.HTTPShouldHandleCookies = NO;
+    [request setValue:@"SOCS=CAI" forHTTPHeaderField:@"Cookie"]; // без окна согласия на cookies (ес)
+    [request setValue:@"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" forHTTPHeaderField:@"User-Agent"];
+    NSURLSessionDataTask *task = [ytt_probe_session() dataTaskWithRequest:request];
+    void (^callback)(int) = ^(int result) { // переменная блока — чтобы он скопировался с ним в словарь
+        if (result >= 0) { @synchronized (ytt_shorts_known) { ytt_shorts_known[video_id] = @(result == 1); } }
+        else { @synchronized (ytt_probe_failed) { [ytt_probe_failed addObject:video_id]; } } // в этот запуск больше не спрашиваем
+        dispatch_async(dispatch_get_main_queue(), ^{ done(result == 1); });
+    };
+    @synchronized (ytt_probe_results) { ytt_probe_callbacks[@(task.taskIdentifier)] = callback; }
+    [task resume];
+}
+
+#pragma mark - журнал для отладки (настройки mod → ytclean → export debug log)
+
+static NSMutableArray *ytt_log_screens;  // последние списки, которые прошли через фильтр
+static NSMutableArray *ytt_log_elements; // последние элементы с шортсами, чипами и т.п.
+
+static void ytt_log_push(NSMutableArray *log, id entry, NSUInteger limit) {
+    if (!log || !entry) return;
+    @synchronized (log) {
+        [log addObject:entry];
+        while (log.count > limit) [log removeObjectAtIndex:0];
+    }
+}
+
+#pragma mark - вырезание шортсов из каруселей и чипа «Shorts» (вкладка «вы», подписки, понравившиеся)
 
 // карусель часто приходит одним элементом, внутри которого все карточки. разбираем protobuf,
-// ищем повторяющееся поле, где каждая запись — карточка своего видео, и выкидываем записи-шортсы.
+// ищем повторяющееся поле, где записи — карточки разных видео, и выкидываем записи-шортсы.
 // если что-то не разбирается — данные не трогаем.
 
 static BOOL ytt_read_varint(const uint8_t *bytes, NSUInteger length, NSUInteger *pos, uint64_t *out) {
@@ -242,6 +373,35 @@ static NSData *ytt_fields(NSData *data) {
     return fields;
 }
 
+static NSData *ytt_payload(NSData *data, const ytt_field *f) {
+    return [data subdataWithRange:NSMakeRange(f->payload, f->payload_length)];
+}
+
+// данные без выкинутых записей и с заменёнными (длины записей пересчитываются)
+static NSData *ytt_rebuild(NSData *data, NSData *parsed, NSIndexSet *drop, NSDictionary<NSNumber *, NSData *> *replaced) {
+    const ytt_field *fields = (const ytt_field *)parsed.bytes;
+    NSUInteger count = parsed.length / sizeof(ytt_field);
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSMutableData *result = [NSMutableData dataWithCapacity:data.length];
+    for (NSUInteger i = 0; i < count; i++) {
+        if ([drop containsIndex:i]) continue;
+        NSData *stripped = replaced[@(i)];
+        if (!stripped) { [result appendBytes:bytes + fields[i].start length:fields[i].end - fields[i].start]; continue; }
+        [result appendBytes:bytes + fields[i].start length:fields[i].key_end - fields[i].start];
+        ytt_write_varint(result, stripped.length);
+        [result appendData:stripped];
+    }
+    return result;
+}
+
+// запись карусели — шортс? одно видео: метки шортса или youtube уже ответил, что это шортс.
+// несколько превью (плитка «shorts · n watched»): только явные признаки — команда шортса, ссылка /shorts/, заголовок «Shorts»
+static BOOL ytt_card_is_short(NSData *entry, NSString *text, NSSet<NSString *> *ids) {
+    if (ytt_is_playlist_card(text)) return NO;
+    if (ids.count == 1) return ytt_data_is_short(entry, text) || ytt_has_shorts_title(entry) || ytt_known_short(ids.anyObject).boolValue;
+    return ytt_has_reel_command(entry) || [text containsString:@"/shorts/"] || ytt_has_shorts_title(entry);
+}
+
 // возвращает изменённые данные или nil, если менять нечего
 static NSData *ytt_strip_shorts(NSData *data, int depth) {
     if (depth > 30 || data.length < 4) return nil;
@@ -261,41 +421,83 @@ static NSData *ytt_strip_shorts(NSData *data, int depth) {
     NSMutableIndexSet *drop = [NSMutableIndexSet indexSet];
     for (NSMutableIndexSet *group in groups.allValues) {
         if (group.count < 2) continue;
-        NSMutableSet *ids = [NSMutableSet set];
+        NSMutableSet *all_ids = [NSMutableSet set];
         NSMutableIndexSet *shorts = [NSMutableIndexSet indexSet];
-        __block BOOL cards = YES;
+        __block NSUInteger cards = 0;
         [group enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
-            NSData *entry = [data subdataWithRange:NSMakeRange(fields[i].payload, fields[i].payload_length)];
+            if (fields[i].payload_length < 400) return; // превью, подписи и т.п. — не карточки
+            NSData *entry = ytt_payload(data, &fields[i]);
             NSString *text = ytt_text(entry);
-            NSString *video_id = ytt_video_id(text);
-            if (!video_id) { cards = NO; *stop = YES; return; } // запись — не карточка одного видео
-            [ids addObject:video_id];
-            if (ytt_data_is_short(entry, text)) [shorts addIndex:i];
+            NSSet *ids = ytt_video_ids(text);
+            if (!ids.count) return; // не карточка видео («показать все» и т.п.) — оставляем
+            cards++;
+            [all_ids unionSet:ids];
+            if (ytt_card_is_short(entry, text, ids)) [shorts addIndex:i];
         }];
-        if (cards && ids.count >= 2) [drop addIndexes:shorts]; // это список разных видео — убираем шортсы
+        if (cards >= 2 && all_ids.count >= 2) [drop addIndexes:shorts]; // это список разных видео — убираем шортсы
     }
 
     NSMutableDictionary<NSNumber *, NSData *> *replaced = [NSMutableDictionary dictionary];
     for (NSUInteger i = 0; i < count; i++) {
         if (fields[i].wire != 2 || fields[i].payload_length < 4 || [drop containsIndex:i]) continue;
-        NSData *entry = [data subdataWithRange:NSMakeRange(fields[i].payload, fields[i].payload_length)];
-        if (!ytt_data_is_short(entry, ytt_text(entry))) continue; // внутри нет шортсов — не спускаемся
+        NSData *entry = ytt_payload(data, &fields[i]);
+        if (!ytt_data_is_short(entry, ytt_text(entry)) && !ytt_has_shorts_title(entry)) continue; // внутри нет шортсов — не спускаемся
         NSData *stripped = ytt_strip_shorts(entry, depth + 1);
         if (stripped) replaced[@(i)] = stripped;
     }
     if (!drop.count && !replaced.count) return nil;
+    return ytt_rebuild(data, parsed, drop, replaced);
+}
 
-    NSMutableData *result = [NSMutableData dataWithCapacity:data.length];
-    const uint8_t *bytes = (const uint8_t *)data.bytes;
+// «скелет» записи: номера полей и номера полей вложенных сообщений, без самих строк.
+// у чипов «Videos» и «Shorts» он одинаковый, у разнородных соседей (шапка, ряд каналов, свойства) — нет
+static NSString *ytt_signature(NSData *data, int depth) {
+    NSData *parsed = ytt_fields(data);
+    if (!parsed) return nil;
+    const ytt_field *fields = (const ytt_field *)parsed.bytes;
+    NSUInteger count = parsed.length / sizeof(ytt_field);
+    NSMutableString *signature = [NSMutableString string];
     for (NSUInteger i = 0; i < count; i++) {
-        if ([drop containsIndex:i]) continue;
-        NSData *stripped = replaced[@(i)];
-        if (!stripped) { [result appendBytes:bytes + fields[i].start length:fields[i].end - fields[i].start]; continue; }
-        [result appendBytes:bytes + fields[i].start length:fields[i].key_end - fields[i].start];
-        ytt_write_varint(result, stripped.length);
-        [result appendData:stripped];
+        [signature appendFormat:@"%llu.%d", (unsigned long long)fields[i].number, fields[i].wire];
+        if (fields[i].wire == 2 && depth < 1 && fields[i].payload_length >= 2) {
+            NSString *child = ytt_signature(ytt_payload(data, &fields[i]), depth + 1);
+            if (child) [signature appendFormat:@"{%@}", child];
+        }
+        [signature appendString:@","];
     }
-    return result;
+    return signature;
+}
+
+// выкидываем чип с текстом «Shorts» из полосы чипов. сначала ищем глубже: снаружи «Shorts» есть и у самой
+// полосы, и у всего заголовка ленты. запись выкидывается, только если рядом есть такая же по устройству запись без «Shorts»
+static NSData *ytt_strip_chips(NSData *data, int depth) {
+    if (depth > 40 || data.length < 8) return nil;
+    NSData *parsed = ytt_fields(data);
+    if (!parsed) return nil;
+    const ytt_field *fields = (const ytt_field *)parsed.bytes;
+    NSUInteger count = parsed.length / sizeof(ytt_field);
+
+    NSMutableIndexSet *titled = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < count; i++)
+        if (fields[i].wire == 2 && fields[i].payload_length >= 7 && ytt_has_shorts_title(ytt_payload(data, &fields[i]))) [titled addIndex:i];
+    if (!titled.count) return nil;
+
+    NSMutableDictionary<NSNumber *, NSData *> *replaced = [NSMutableDictionary dictionary];
+    NSMutableIndexSet *drop = [NSMutableIndexSet indexSet];
+    [titled enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+        NSData *entry = ytt_payload(data, &fields[i]);
+        NSData *stripped = ytt_strip_chips(entry, depth + 1);
+        if (stripped) { replaced[@(i)] = stripped; return; }
+        if (entry.length < 64) return; // слишком маленькая запись — это сама строка или свойство, а не чип
+        NSString *signature = ytt_signature(entry, 0);
+        if (!signature.length) return;
+        for (NSUInteger j = 0; j < count; j++) {
+            if (j == i || fields[j].number != fields[i].number || fields[j].wire != 2 || [titled containsIndex:j] || fields[j].payload_length < 64) continue;
+            if ([ytt_signature(ytt_payload(data, &fields[j]), 0) isEqualToString:signature]) { [drop addIndex:i]; return; }
+        }
+    }];
+    if (!drop.count && !replaced.count) return nil;
+    return ytt_rebuild(data, parsed, drop, replaced);
 }
 
 static const void *ytt_stripped_key = &ytt_stripped_key;
@@ -308,19 +510,30 @@ static const void *ytt_stripped_key = &ytt_stripped_key;
     NSArray *cached = objc_getAssociatedObject(self, ytt_stripped_key); // @[исходные данные, результат]
     if (cached.firstObject == data) return cached.lastObject;
     NSData *result = data;
+    BOOL interesting = NO;
     @try {
         NSString *text = ytt_text(data);
+        BOOL titled = ytt_has_shorts_title(data);
         // сначала дешёвый поиск меток шортса, регулярка по id видео — только если они есть
-        if (ytt_data_is_short(data, text) && !ytt_video_id(text)) result = ytt_strip_shorts(data, 0) ?: data;
+        if ((titled || ytt_data_is_short(data, text)) && !ytt_video_id(text)) {
+            interesting = YES;
+            result = ytt_strip_shorts(data, 0) ?: data;
+        }
+        // полоса чипов (подписки, понравившиеся, история, поиск): убираем чип «Shorts»
+        if (titled && ytt_has_shorts_title(result) && [text rangeOfString:@"chip" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            interesting = YES;
+            result = ytt_strip_chips(result, 0) ?: result;
+        }
     } @catch (NSException *e) {
-        NSLog(@"[ytclean] карусель не обработана: %@", e);
+        NSLog(@"[ytclean] element not processed: %@", e);
     }
+    if (interesting) ytt_log_push(ytt_log_elements, @[data, result], 40);
     objc_setAssociatedObject(self, ytt_stripped_key, @[data, result], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return result;
 }
 %end
 
-#pragma mark - фильтр ленты, поиска, каналов, похожих видео
+#pragma mark - фильтр ленты, поиска, каналов, похожих видео, плейлистов
 
 // item — элемент списка целиком (в нём может быть не только elementRenderer), data/text — его данные
 static BOOL ytt_is_shorts(id item, NSData *data, NSString *text) {
@@ -335,55 +548,127 @@ static BOOL ytt_is_shorts(id item, NSData *data, NSString *text) {
     return NO;
 }
 
-static BOOL ytt_should_hide(id item, NSSet *blocked, NSMutableSet *unknown) {
+// отдельная плитка «shorts · n watched» (несколько превью, заголовок «Shorts», признаки шортса).
+// карусель, из которой шортсы вырезать не вышло, сюда не попадает: в ней больше видео
+static BOOL ytt_is_shorts_tile(YTIElementRenderer *renderer) {
+    NSData *element = renderer.elementData; // уже после вырезания шортсов
+    if (![element isKindOfClass:NSData.class] || !ytt_has_shorts_title(element)) return NO;
+    NSString *text = ytt_text(element);
+    if (!ytt_has_reel_command(element) && ![text containsString:@"/shorts/"] && ![text containsString:@"/oar"]) return NO;
+    NSUInteger ids = ytt_video_ids(text).count;
+    return ids >= 1 && ids <= 4;
+}
+
+// строка плейлиста без elementRenderer (YTIPlaylistVideoRenderer): шортс, если открывается как шортс
+static BOOL ytt_native_is_short(id item) {
+    id renderer = [item respondsToSelector:@selector(playlistVideoRenderer)] ? [item playlistVideoRenderer] : item;
+    if (![renderer respondsToSelector:@selector(navigationEndpoint)]) return NO;
+    YTICommand *command = [renderer navigationEndpoint];
+    if (![command isKindOfClass:%c(YTICommand)]) return NO;
+    if ([command respondsToSelector:@selector(hasReelWatchEndpoint)] && [command hasReelWatchEndpoint]) return YES;
+    return [[command description] containsString:@"WEB_PAGE_TYPE_SHORTS"];
+}
+
+static BOOL ytt_should_hide(id item, NSSet *blocked, NSMutableSet *unknown_handles, NSMutableSet *unknown_shorts) {
+    if (![item isKindOfClass:%c(GPBMessage)]) return NO;
     BOOL no_shorts = [ytt_defaults boolForKey:ytt_no_shorts_key];
-    YTIElementRenderer *renderer = [item respondsToSelector:@selector(elementRenderer)] ? [item elementRenderer] : nil;
-    if (![renderer isKindOfClass:%c(YTIElementRenderer)]) {
-        // не карточка (например, полка reel) — проверяем только на шортсы
-        if (!no_shorts || ![item isKindOfClass:%c(GPBMessage)]) return NO;
-        NSData *item_data = [(GPBMessage *)item data];
-        return ytt_is_shorts(item, item_data, ytt_text(item_data));
-    }
-    NSData *data = [renderer data];
+    // незаданное поле protobuf возвращает пустое сообщение, а не nil — смотрим has*
+    YTIElementRenderer *renderer = nil;
+    if ([item respondsToSelector:@selector(elementRenderer)] && (![item respondsToSelector:@selector(hasElementRenderer)] || [item hasElementRenderer])) renderer = [item elementRenderer];
+    if (![renderer isKindOfClass:%c(YTIElementRenderer)]) renderer = nil;
+    BOOL playlist_row = !renderer && ([item respondsToSelector:@selector(hasPlaylistVideoRenderer)] ? [item hasPlaylistVideoRenderer] : [item respondsToSelector:@selector(navigationEndpoint)]);
+    BOOL card = renderer || playlist_row;
+    // не карточка и не строка плейлиста (например, полка reel) — проверяем только на шортсы
+    if (!card && !no_shorts) return NO;
+    NSData *data = renderer ? [renderer data] : [(GPBMessage *)item data];
     NSString *text = ytt_text(data);
-    if (no_shorts && ytt_is_shorts(renderer, data, text)) return YES;
-    if (!blocked.count) return NO;
     NSString *video_id = ytt_video_id(text);
-    if (!video_id) return NO;
+    if (no_shorts) {
+        if (ytt_is_shorts(renderer ?: item, data, text)) return YES;
+        if (renderer && !video_id && ytt_is_shorts_tile(renderer)) return YES;
+        if (playlist_row && ytt_native_is_short(item)) return YES;
+        if (card && video_id) {
+            NSNumber *known = ytt_known_short(video_id);
+            if (known.boolValue) return YES;
+            if (!known && ytt_short_duration(data)) [unknown_shorts addObject:video_id];
+        }
+    }
+    if (!card || !blocked.count || !video_id) return NO;
     NSSet *handles = ytt_handles_in(data);
     if (handles.count) return [handles intersectsSet:blocked];
     NSString *handle = ytt_cached_handle(video_id);
-    if (!handle) [unknown addObject:video_id];
+    if (!handle) [unknown_handles addObject:video_id];
     return handle.length && [blocked containsObject:handle];
+}
+
+// элементы секции: обычная секция, полка-карусель или список видео плейлиста
+static NSMutableArray *ytt_section_items(id section) {
+    if ([section isKindOfClass:%c(YTIItemSectionRenderer)]) return ((YTIItemSectionRenderer *)section).contentsArray;
+    if ([section isKindOfClass:%c(YTIShelfRenderer)]) return ((YTIShelfRenderer *)section).content.horizontalListRenderer.itemsArray;
+    Class playlist = NSClassFromString(@"YTIPlaylistVideoListRenderer");
+    if (playlist && [section isKindOfClass:playlist]) return ((YTIPlaylistVideoListRenderer *)section).contentsArray;
+    return nil;
+}
+
+// список видео плейлиста, вложенный в элемент секции
+static NSMutableArray *ytt_nested_items(id item) {
+    if (![item respondsToSelector:@selector(hasPlaylistVideoListRenderer)] || ![item hasPlaylistVideoListRenderer]) return nil;
+    id list = [item playlistVideoListRenderer];
+    return [list respondsToSelector:@selector(contentsArray)] ? [list contentsArray] : nil;
+}
+
+static void ytt_filter_items(NSMutableArray *items, NSSet *blocked, NSMutableSet *unknown_handles, NSMutableSet *unknown_shorts) {
+    if (![items isKindOfClass:NSMutableArray.class] || !items.count) return;
+    [items removeObjectsAtIndexes:[items indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger i, BOOL *s) {
+        NSMutableArray *nested = ytt_nested_items(item);
+        if (nested) { ytt_filter_items(nested, blocked, unknown_handles, unknown_shorts); return nested.count == 0; }
+        return ytt_should_hide(item, blocked, unknown_handles, unknown_shorts);
+    }]];
 }
 
 static NSArray *ytt_filter(YTInnerTubeCollectionViewController *controller, NSArray *sections) {
     NSSet *blocked = [NSSet setWithArray:ytt_blocked()];
     if (!sections.count || (!blocked.count && ![ytt_defaults boolForKey:ytt_no_shorts_key])) return sections;
-    NSMutableSet *unknown = [NSMutableSet set];
+    NSMutableSet *unknown_handles = [NSMutableSet set], *unknown_shorts = [NSMutableSet set];
+
+    // для журнала отладки: что пришло до фильтра
+    NSMutableArray *snapshot = [NSMutableArray array];
+    for (id section in sections) {
+        NSArray *items = ytt_section_items(section);
+        [snapshot addObject:@[section, items ? [items copy] : @[]]];
+    }
+    ytt_log_push(ytt_log_screens, @[NSStringFromClass(object_getClass(controller)), snapshot], 8);
+
     NSMutableArray *result = [sections mutableCopy];
     [result removeObjectsAtIndexes:[result indexesOfObjectsPassingTest:^BOOL(id section, NSUInteger idx, BOOL *stop) {
-        NSMutableArray *items = nil;
-        if ([section isKindOfClass:%c(YTIItemSectionRenderer)]) items = ((YTIItemSectionRenderer *)section).contentsArray;
-        else if ([section isKindOfClass:%c(YTIShelfRenderer)]) items = ((YTIShelfRenderer *)section).content.horizontalListRenderer.itemsArray;
+        NSMutableArray *items = ytt_section_items(section);
         if (!items.count) return NO;
-        [items removeObjectsAtIndexes:[items indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger i, BOOL *s) {
-            return ytt_should_hide(item, blocked, unknown);
-        }]];
+        ytt_filter_items(items, blocked, unknown_handles, unknown_shorts);
         return items.count == 0;
     }]];
 
-    // у части карточек нет @handle — узнаём канал по id видео и перерисовываем, если нашёлся заблокированный
-    @synchronized (ytt_pending) { [unknown minusSet:ytt_pending]; [ytt_pending unionSet:unknown]; }
-    if (unknown.count) {
+    // у части карточек нет @handle — узнаём канал по id видео; короткие видео без меток проверяем по ссылке /shorts/.
+    // нашёлся заблокированный канал или шортс — перерисовываем
+    @synchronized (ytt_pending) { [unknown_handles minusSet:ytt_pending]; [ytt_pending unionSet:unknown_handles]; }
+    @synchronized (ytt_probe_failed) { [unknown_shorts minusSet:ytt_probe_failed]; }
+    @synchronized (ytt_probe_pending) { [unknown_shorts minusSet:ytt_probe_pending]; [ytt_probe_pending unionSet:unknown_shorts]; }
+    if (unknown_handles.count || unknown_shorts.count) {
         __weak YTInnerTubeCollectionViewController *weak = controller;
         dispatch_group_t group = dispatch_group_create();
         __block BOOL found = NO;
-        for (NSString *video_id in unknown) {
+        for (NSString *video_id in unknown_handles) {
             dispatch_group_enter(group);
             ytt_fetch_handle(video_id, ^(NSString *handle) {
                 @synchronized (ytt_pending) { [ytt_pending removeObject:video_id]; }
                 if (handle && [blocked containsObject:handle]) found = YES;
+                dispatch_group_leave(group);
+            });
+        }
+        for (NSString *video_id in unknown_shorts) {
+            dispatch_group_enter(group);
+            ytt_probe_short(video_id, ^(BOOL is_short) {
+                @synchronized (ytt_probe_pending) { [ytt_probe_pending removeObject:video_id]; }
+                if (is_short) found = YES;
                 dispatch_group_leave(group);
             });
         }
@@ -398,7 +683,7 @@ static NSArray *ytt_filter(YTInnerTubeCollectionViewController *controller, NSAr
 static NSArray *ytt_safe_filter(YTInnerTubeCollectionViewController *controller, NSArray *sections) {
     if (![sections isKindOfClass:NSArray.class]) return sections;
     @try { return ytt_filter(controller, sections); }
-    @catch (NSException *e) { NSLog(@"[yttweak] фильтр пропущен: %@", e); return sections; }
+    @catch (NSException *e) { NSLog(@"[ytclean] filter skipped: %@", e); return sections; }
 }
 
 %hook YTInnerTubeCollectionViewController
@@ -408,7 +693,7 @@ static NSArray *ytt_safe_filter(YTInnerTubeCollectionViewController *controller,
             NSArray *sections = [self valueForKey:@"_sectionRenderers"];
             NSArray *filtered = ytt_safe_filter(self, sections);
             if (filtered != sections) [self setValue:filtered forKey:@"_sectionRenderers"];
-        } @catch (NSException *e) { NSLog(@"[yttweak] _sectionRenderers недоступен: %@", e); }
+        } @catch (NSException *e) { NSLog(@"[ytclean] _sectionRenderers unavailable: %@", e); }
     }
     %orig;
 }
@@ -446,11 +731,11 @@ static NSString *ytt_menu_video_id(NSArray *renderers) {
     @try { video_id = ytt_menu_video_id(renderers); } @catch (NSException *e) { return actions; }
     if (!video_id || ![actions isKindOfClass:NSMutableArray.class]) return actions;
     UIImage *icon = [UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18]];
-    [actions addObject:[%c(YTActionSheetAction) actionWithTitle:@"заблокировать канал" iconImage:icon style:0 handler:^(YTActionSheetAction *action) {
+    [actions addObject:[%c(YTActionSheetAction) actionWithTitle:@"block channel" iconImage:icon style:0 handler:^(YTActionSheetAction *action) {
         ytt_fetch_handle(video_id, ^(NSString *handle) {
-            if (!handle) { ytt_toast(@"не удалось определить канал"); return; }
+            if (!handle) { ytt_toast(@"couldn't find the channel"); return; }
             ytt_set_blocked(handle, YES);
-            ytt_toast([NSString stringWithFormat:@"%@ заблокирован, обновите ленту", handle]);
+            ytt_toast([NSString stringWithFormat:@"%@ blocked, refresh the feed", handle]);
         });
     }]];
     return actions;
@@ -473,7 +758,7 @@ static NSString *ytt_menu_video_id(NSArray *renderers) {
         ytt_blocked_video = video_id;
         [weak pause];
         weak.view.alpha = 0;
-        ytt_toast([NSString stringWithFormat:@"канал %@ в блок-листе", handle]);
+        ytt_toast([NSString stringWithFormat:@"%@ is blocked", handle]);
     });
 }
 - (void)singleVideo:(id)video currentVideoTimeDidChange:(id)time {
@@ -517,8 +802,8 @@ static void ytt_ask(UIViewController *presenter, NSString *title, NSString *mess
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     }];
     __weak UIAlertController *weak = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"отмена" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { done(nil); }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ок" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { done(weak.textFields.firstObject.text ?: @""); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { done(nil); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"ok" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { done(weak.textFields.firstObject.text ?: @""); }]];
     [presenter presentViewController:alert animated:YES completion:nil];
 }
 
@@ -534,13 +819,13 @@ static void ytt_gate_did_appear(UIViewController *vc) {
     if (!ytt_locked()) { vc.view.hidden = NO; return; }
     if (vc.presentedViewController) return; // пин уже спрашивается
     __weak UIViewController *weak = vc;
-    ytt_ask(vc, @"настройки заблокированы", @"введите пин-код", YES, ^(NSString *pin) {
+    ytt_ask(vc, @"settings are locked", @"enter your pin", YES, ^(NSString *pin) {
         if (pin && [ytt_sha256(pin) isEqualToString:[ytt_defaults stringForKey:ytt_pin_key]]) {
             ytt_unlocked = YES;
             weak.view.hidden = NO;
             return;
         }
-        if (pin) ytt_toast(@"неверный пин-код");
+        if (pin) ytt_toast(@"wrong pin");
         UINavigationController *nav = weak.navigationController;
         if (nav.presentingViewController) [nav dismissViewControllerAnimated:YES completion:nil];
         else if (nav.viewControllers.count > 1) [nav popViewControllerAnimated:YES];
@@ -583,7 +868,7 @@ static void ytt_lock_method(Class cls, SEL sel, void (*gate)(UIViewController *)
 static void ytt_lock_mod_pages(void) {
     for (NSString *name in @[@"YMSubSettingsViewController", @"YMSplitSettingsViewController", @"YMTabOrderViewController", @"YMOverlayButtonOrderViewController", @"SBSettingsViewController"]) {
         Class cls = NSClassFromString(name);
-        if (!cls) { NSLog(@"[ytclean] нет класса %@, пин-код на него не повешен", name); continue; }
+        if (!cls) { NSLog(@"[ytclean] no class %@, pin lock skipped", name); continue; }
         ytt_lock_method(cls, @selector(viewWillAppear:), ytt_gate_will_appear);
         ytt_lock_method(cls, @selector(viewDidAppear:), ytt_gate_did_appear);
         ytt_lock_method(cls, @selector(viewDidDisappear:), ytt_gate_did_disappear);
@@ -594,22 +879,22 @@ static void ytt_lock_mod_pages(void) {
 
 static void ytt_show_blocklist(UIViewController *settings) {
     NSArray *list = ytt_blocked();
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"заблокированные каналы" message:list.count ? @"нажмите на канал, чтобы разблокировать" : @"список пуст" preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"blocked channels" message:list.count ? @"tap a channel to unblock it" : @"the list is empty" preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSString *handle in list) {
         [sheet addAction:[UIAlertAction actionWithTitle:handle style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             ytt_set_blocked(handle, NO);
-            ytt_toast([handle stringByAppendingString:@" разблокирован"]);
+            ytt_toast([handle stringByAppendingString:@" unblocked"]);
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"добавить вручную" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        ytt_ask(settings, @"добавить канал", @"@handle из ссылки на канал", NO, ^(NSString *text) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"add manually" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        ytt_ask(settings, @"add channel", @"@handle from the channel link", NO, ^(NSString *text) {
             NSString *handle = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
             if (!handle.length) return;
             ytt_set_blocked([handle hasPrefix:@"@"] ? handle : [@"@" stringByAppendingString:handle], YES);
-            ytt_toast(@"канал заблокирован");
+            ytt_toast(@"channel blocked");
         });
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"закрыть" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"close" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = settings.view; // ipad
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(settings.view.bounds), CGRectGetMidY(settings.view.bounds), 0, 0);
     [ytt_top(settings) presentViewController:sheet animated:YES completion:nil];
@@ -628,14 +913,80 @@ static NSString *const ytt_shorts_regular_key = @"ytt_shortsToRegular";
 
 // окна для раздела ytclean в mod (кнопки раздела добавлены патчем youmod и шлют уведомления)
 static void ytt_set_pin(UIViewController *page) {
-    ytt_ask(page, @"новый пин-код", [NSString stringWithFormat:@"сейчас %@. минимум 4 цифры, пустое поле — выключить", [ytt_defaults stringForKey:ytt_pin_key].length ? @"вкл" : @"выкл"], YES, ^(NSString *pin) {
+    ytt_ask(page, @"new pin", [NSString stringWithFormat:@"currently %@. at least 4 digits, leave empty to turn off", [ytt_defaults stringForKey:ytt_pin_key].length ? @"on" : @"off"], YES, ^(NSString *pin) {
         if (!pin) return;
-        if (pin.length && pin.length < 4) { ytt_toast(@"нужно минимум 4 цифры"); return; }
+        if (pin.length && pin.length < 4) { ytt_toast(@"at least 4 digits"); return; }
         if (pin.length) [ytt_defaults setObject:ytt_sha256(pin) forKey:ytt_pin_key];
         else [ytt_defaults removeObjectForKey:ytt_pin_key];
         ytt_unlocked = YES;
-        ytt_toast(pin.length ? @"пин-код сохранён" : @"пин-код выключен");
+        ytt_toast(pin.length ? @"pin saved" : @"pin turned off");
     });
+}
+
+// журнал для отладки: что пришло в последние списки и элементы с шортсами или чипами (данные — base64 protobuf).
+// файл отправляется через «поделиться», если шортсы где-то остались
+static NSString *ytt_base64(NSData *data, NSUInteger limit) {
+    if (data.length > limit) data = [data subdataWithRange:NSMakeRange(0, limit)];
+    return [data base64EncodedStringWithOptions:0];
+}
+
+static void ytt_export_debug(UIViewController *page) {
+    NSMutableString *out = [NSMutableString string];
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    [out appendFormat:@"ytclean debug log\nyoutube %@ (%@), ios %@\n", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"ytt_noShorts %d, ytt_shortsToRegular %d, reel tag %@\n", [ytt_defaults boolForKey:ytt_no_shorts_key], [ytt_defaults boolForKey:ytt_shorts_regular_key], (id)ytt_reel_tag ?: @"none"];
+    for (NSString *key in @[@"YouModHideShortsShelf", @"YouModHideShortsHistory", @"YouModKeepShortsSubscript"])
+        [out appendFormat:@"%@ %d\n", key, [ytt_defaults boolForKey:key]];
+    NSUInteger shorts = 0, regular = 0, failed = 0;
+    @synchronized (ytt_shorts_known) {
+        for (NSNumber *value in ytt_shorts_known.allValues) {
+            if (value.boolValue) shorts++;
+            else regular++;
+        }
+    }
+    @synchronized (ytt_probe_failed) { failed = ytt_probe_failed.count; }
+    [out appendFormat:@"probed: %lu shorts, %lu regular, %lu failed\n\n", (unsigned long)shorts, (unsigned long)regular, (unsigned long)failed];
+
+    NSArray *screens, *elements;
+    @synchronized (ytt_log_screens) { screens = [ytt_log_screens copy]; }
+    @synchronized (ytt_log_elements) { elements = [ytt_log_elements copy]; }
+    for (NSArray *screen in screens) {
+        [out appendFormat:@"=== screen %@ ===\n", screen.firstObject];
+        for (NSArray *section in screen.lastObject) {
+            id renderer = section.firstObject;
+            NSArray *items = section.lastObject, *current = ytt_section_items(renderer);
+            [out appendFormat:@"--- section %@, %lu items\n", NSStringFromClass([renderer class]), (unsigned long)items.count];
+            if (!items.count && [renderer isKindOfClass:%c(GPBMessage)]) [out appendFormat:@"%@\n", ytt_base64([(GPBMessage *)renderer data], 16384)];
+            for (id item in items) {
+                if (![item isKindOfClass:%c(GPBMessage)]) { [out appendFormat:@"[%@]\n", NSStringFromClass([item class])]; continue; }
+                NSData *data = [(GPBMessage *)item data];
+                NSString *text = ytt_text(data);
+                NSSet *ids = ytt_video_ids(text);
+                BOOL element = [item respondsToSelector:@selector(hasElementRenderer)] && [item hasElementRenderer];
+                [out appendFormat:@"[%@] %@ element=%d ids=%lu marks=%d title=%d duration=%d known=%@\n", NSStringFromClass([item class]),
+                    [current indexOfObjectIdenticalTo:item] != NSNotFound ? @"kept" : @"removed", element, (unsigned long)ids.count,
+                    ytt_data_is_short(data, text), ytt_has_shorts_title(data), ytt_short_duration(data), ids.count == 1 ? (id)ytt_known_short(ids.anyObject) : (id)@"-"];
+                if (!element) {
+                    NSString *description = [item description];
+                    [out appendFormat:@"%@\n", description.length > 4000 ? [description substringToIndex:4000] : description];
+                }
+                [out appendFormat:@"%@\n", ytt_base64(data, 32768)];
+            }
+        }
+    }
+    for (NSArray *entry in elements) {
+        NSData *data = entry.firstObject, *result = entry.lastObject;
+        [out appendFormat:@"=== element %lu bytes, %@ ===\n%@\n", (unsigned long)data.length,
+            result == data ? @"unchanged" : [NSString stringWithFormat:@"stripped to %lu bytes", (unsigned long)result.length], ytt_base64(data, 131072)];
+    }
+
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"ytclean-debug.txt"]];
+    if (![out writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]) { ytt_toast(@"couldn't save the log"); return; }
+    UIViewController *top = ytt_top(page);
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = top.view; // ipad
+    share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 0, 0);
+    [top presentViewController:share animated:YES completion:nil];
 }
 
 #pragma mark - шортсы как обычные видео
@@ -649,7 +1000,7 @@ static YTICommand *ytt_regular(YTICommand *command) {
         if (video_id.length != 11 || ![%c(YTICommand) respondsToSelector:@selector(watchNavigationEndpointWithVideoID:)]) return command;
         return [%c(YTICommand) watchNavigationEndpointWithVideoID:video_id] ?: command;
     } @catch (NSException *e) {
-        NSLog(@"[ytclean] шортс не подменён: %@", e);
+        NSLog(@"[ytclean] short not replaced: %@", e);
         return command;
     }
 }
@@ -681,7 +1032,7 @@ static void ytt_remove_shorts_tab(YTIPivotBarRenderer *renderer) {
         }];
         if (shorts.count && shorts.count < items.count) [items removeObjectsAtIndexes:shorts];
     } @catch (NSException *e) {
-        NSLog(@"[ytclean] вкладка шортс не убрана: %@", e);
+        NSLog(@"[ytclean] shorts tab not removed: %@", e);
     }
 }
 
@@ -746,7 +1097,7 @@ static NSURL *ytt_app_url(NSURL *url) {
 %hook UIApplication
 - (void)openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenExternalURLOptionsKey, id> *)options completionHandler:(void (^)(BOOL success))completion {
     NSURL *app_url = nil;
-    @try { app_url = ytt_app_url(url); } @catch (NSException *e) { NSLog(@"[ytclean] ссылка не разобрана: %@", e); }
+    @try { app_url = ytt_app_url(url); } @catch (NSException *e) { NSLog(@"[ytclean] link not parsed: %@", e); }
     // защита от петли: если youtube сам превращает youtube:// обратно в https, второй раз не подменяем
     static NSString *last;
     static CFAbsoluteTime last_time;
@@ -772,9 +1123,18 @@ static NSURL *ytt_app_url(NSURL *url) {
     ytt_handles = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_cache_path()] ?: [NSMutableDictionary dictionary];
     if (ytt_handles.count > 20000) [ytt_handles removeAllObjects];
     ytt_pending = [NSMutableSet set];
+    ytt_shorts_known = [NSMutableDictionary dictionaryWithContentsOfFile:ytt_known_path()] ?: [NSMutableDictionary dictionary];
+    if (ytt_shorts_known.count > 50000) [ytt_shorts_known removeAllObjects];
+    ytt_probe_pending = [NSMutableSet set];
+    ytt_probe_failed = [NSMutableSet set];
+    ytt_probe_results = [NSMutableDictionary dictionary];
+    ytt_probe_callbacks = [NSMutableDictionary dictionary];
+    ytt_log_screens = [NSMutableArray array];
+    ytt_log_elements = [NSMutableArray array];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         ytt_unlocked = NO;
         @synchronized (ytt_handles) { [ytt_handles writeToFile:ytt_cache_path() atomically:YES]; }
+        @synchronized (ytt_shorts_known) { [ytt_shorts_known writeToFile:ytt_known_path() atomically:YES]; }
     }];
     // уведомления шлёт патч youmod из своих окон (главный поток), обрабатываем сразу, без очереди.
     // NSUserDefaultsDidChangeNotification с очередью main не использовать: поток, который пишет настройки,
@@ -785,6 +1145,9 @@ static NSURL *ytt_app_url(NSURL *url) {
     }];
     [center addObserverForName:@"ytclean.pin" object:nil queue:nil usingBlock:^(NSNotification *note) {
         if ([note.object isKindOfClass:UIViewController.class]) ytt_set_pin(note.object);
+    }];
+    [center addObserverForName:@"ytclean.debug" object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:UIViewController.class]) ytt_export_debug(note.object);
     }];
     // «убрать шортсы везде» включили в mod — подтягиваем шортс-фильтры youmod
     [center addObserverForName:@"ytclean.shorts" object:nil queue:nil usingBlock:^(NSNotification *note) {

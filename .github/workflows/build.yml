@@ -61,8 +61,12 @@ jobs:
       - name: fix theos od broken pipe
         run: sed -i 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh"
 
-      - name: patch youmod (название mod, без разработчиков, ии-фильтра и проверки обновлений)
-        run: git -C YouMod apply ../patches/youmod.patch
+      - name: patch youmod (название mod, без разработчиков, ии-фильтра и проверки обновлений, только английский)
+        run: |
+          git -C YouMod apply ../patches/youmod.patch
+          # интерфейс мода всегда на английском: остальные переводы убираем
+          find "YouMod/layout/Library/Application Support/YouMod.bundle" -mindepth 1 -maxdepth 1 -name '*.lproj' ! -name en.lproj -exec rm -rf {} +
+          ls "YouMod/layout/Library/Application Support/YouMod.bundle"
 
       - name: build youmod and ytclean
         run: |
@@ -83,7 +87,7 @@ jobs:
           apt https://poomsmart.github.io/repo com.ps.uncappedavplayer uncapavplayer.deb
           ls -l debs
 
-      - name: safari extension «открыть в youtube» (ссылки youtube.com, m.youtube.com, youtu.be — в приложение)
+      - name: safari extension «open in youtube» (ссылки youtube.com, m.youtube.com, youtu.be — в приложение)
         env:
           # billycurtis/openyoutubesafariextension, закреплённый коммит
           EXT_COMMIT: f892c955b7fcea42a783d64526a27dd3fa885e0c
@@ -95,6 +99,9 @@ jobs:
           # свой скрипт и манифест: youtu.be, m.youtube.com, шортсы как обычные видео, без пустого окна расширения
           cp ../Extension/manifest.json ../Extension/content.js "$ext/"
           cp -r ../Extension/_locales/. "$ext/_locales/"
+          # только английский
+          find "$ext/_locales" -mindepth 1 -maxdepth 1 ! -name en -exec rm -rf {} +
+          find "$ext" -maxdepth 1 -name '*.lproj' ! -name en.lproj ! -name Base.lproj -exec rm -rf {} +
           rm -f "$ext/background.js" "$ext/popup."*
           chmod +x "$ext/OpenYouTubeSafariExtension"
           mv "$ext" ../debs/
@@ -131,7 +138,7 @@ jobs:
             echo "- youtube: $YT_VERSION (минимальная ios у оригинала: $YT_MIN_IOS)"
             echo "- youmod: $YOUMOD_COMMIT"
             echo "- минимальная ios в сборке: ${{ inputs.min_ios || 'как у оригинала' }}"
-            echo "- safari-расширение «открыть в youtube»: включить в настройки → safari → расширения, доступ «разрешить»"
+            echo "- safari-расширение «open in youtube»: включить в настройки → safari → расширения, доступ «разрешить»"
           } >> $GITHUB_STEP_SUMMARY
 
       - name: upload artifact
